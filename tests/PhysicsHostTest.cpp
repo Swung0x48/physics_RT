@@ -209,6 +209,28 @@ static void MovementCheckSeeds()
     Check(api->read_seed() == 75, "resume single-context seed access");
 }
 
+static void LookupTiming()
+{
+    HostFixture f;
+    CK3dEntity *entity = f.Entity("lookup");
+    f.context->EnableProfiling(FALSE);
+    f.manager->m_DePhysicalizeTime = -1;
+    Check(!f.manager->GetPhysicsObject(entity, FALSE), "lookup miss");
+    Check(f.manager->m_DePhysicalizeTime >= 0, "default records time");
+
+    f.Ball(entity);
+    f.manager->ResetProfiler();
+    f.manager->SetLookupTimingOutsideProfiling(FALSE);
+    f.manager->m_DePhysicalizeTime = -1;
+    PhysicsObject *object = f.manager->GetPhysicsObject(entity);
+    Check(object && f.manager->m_HasPhysicsCalls == 0, "plain lookup does not count");
+    Check(f.manager->GetPhysicsObject(entity, TRUE) == object, "untimed hit");
+    Check(f.manager->m_DePhysicalizeTime == -1 && f.manager->m_HasPhysicsCalls == 1, "count without clock");
+    f.context->EnableProfiling(TRUE);
+    Check(f.manager->GetPhysicsObject(entity, TRUE) == object, "profiled hit");
+    Check(f.manager->m_DePhysicalizeTime >= 0 && f.manager->m_HasPhysicsCalls == 2, "profiling restores timing");
+}
+
 static void VelocityAndProfiler()
 {
     HostFixture f;
@@ -323,6 +345,43 @@ static void HullProvider()
     f.manager->SetHullStore(NULL);
     create("detached");
     Check(store.loads == before, "detached provider is not used");
+    VxSetFPUControlWord(saved);
+}
+
+static void ConvexCache()
+{
+    HostFixture f;
+    CK3dEntity *owner = f.Entity("cache");
+    RCKMesh mesh(f.context, "shape");
+    VxVector points[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    Check(mesh.SetVertexCount(4) != FALSE, "allocate vertices");
+    for (int i = 0; i < 4; ++i)
+        mesh.SetVertexPosition(i, &points[i]);
+    CKMesh *input = &mesh;
+    auto warm = [&]() { return f.manager->RememberConvexSurface(owner, 1, &input); };
+    Check(warm() == -1, "off by default");
+    f.manager->EnableConvexCache(TRUE);
+    const XWORD saved = VxGetFPUControlWord();
+    VxSetBaseFPUControlWord();
+    Check(warm() == -1, "precomputation must not change precision");
+    VxSetFPUControlWord(static_cast<XWORD>(saved | 0x0300));
+    Check(warm() == 1 && warm() == 0, "build once");
+    TestHullStore store;
+    f.manager->SetHullStore(&store);
+    IVP_Material *material = new IVP_Material_Simple(0.4f, 0.5f);
+    Check(f.manager->CreatePhysicsObjectOnParameters(
+              owner, 1, &input, 0, NULL, NULL, 0, NULL, 1, const_cast<char *>("cached"), NULL, FALSE,
+              material, 1, NULL, TRUE, FALSE, TRUE, 0.1f, 0.1f) == CK_OK, "use cached surface");
+    f.manager->OwnMaterial(owner, material);
+    Check(!store.loads && !store.saves, "memory hit before external provider");
+    f.manager->SetHullStore(NULL);
+    points[1].x = 2;
+    mesh.SetVertexPosition(1, &points[1]);
+    Check(warm() == 1, "changed vertex");
+    f.manager->EnableConvexCache(FALSE);
+    Check(f.manager->GetCollisionSurface("cached") != NULL, "named surface remains independently owned");
+    f.manager->EnableConvexCache(TRUE);
+    Check(warm() == 1, "disabling clears cached copies");
     VxSetFPUControlWord(saved);
 }
 
@@ -589,6 +648,36 @@ static CKParameter *InputValue(CKBehavior *behavior, int index)
     return input->GetRealSource();
 }
 
+static void LegacyPhysicalizeCount()
+{
+    HostFixture f;
+    CK3dEntity *owner = f.Entity("legacy");
+    CKBehavior *behavior = f.Behavior(FillBehaviorPhysicalizeDecl, owner);
+    int convexes = 0, balls = 1;
+    behavior->SetLocalParameterValue(0, &convexes);
+    behavior->SetLocalParameterValue(1, &balls);
+
+    CKParameterLocal *local = behavior->GetLocalParameter(2);
+    local->SetGUID(CKPGUID_VECTOR);
+    VxVector shift(0, 1, -2);
+    int count = 2;
+    std::memcpy(&shift.x, &count, sizeof(count));
+    local->SetValue(&shift);
+    Check(local->GetDataSize() == sizeof(shift), "legacy vector width");
+    behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+    Check(behavior->GetInputParameterCount() == 15, "first word counts two concave meshes");
+
+    shift.x = 0.0f;
+    local->SetValue(&shift);
+    behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+    Check(behavior->GetInputParameterCount() == 13, "sphere only");
+    VxVector center(0, 0, 0);
+    float radius = 1;
+    InputValue(behavior, 11)->SetValue(&center);
+    InputValue(behavior, 12)->SetValue(&radius);
+    Check(f.Run(behavior) == CKBR_OK && f.manager->GetPhysicsObject(owner), "legacy sphere");
+}
+
 static void PhysicalizeAndGlobals()
 {
     HostFixture f;
@@ -832,8 +921,10 @@ int RunPhysicsHostTests(int &total)
                           {"Physics snapshot round trip", PhysicsSnapshotRoundTrip},
 #endif
                           {"Movement check seeds", MovementCheckSeeds},
+                          {"Optional lookup timing", LookupTiming},
                           {"Velocity and profiler isolation", VelocityAndProfiler},
                           {"Optional hull provider", HullProvider},
+                          {"Convex reuse and invalidation", ConvexCache},
                           {"Convex input precision", ConvexInputPrecision},
                           {"Matrix conversions", MatrixConversions},
                           {"Collision shape scale rounding", CollisionShapeScaleRounding},
@@ -844,6 +935,7 @@ int RunPhysicsHostTests(int &total)
                           {"Object and constraint lifetimes", ObjectAndConstraintLifetimes},
                           {"Collision output isolation", CollisionOutputs},
                           {"Contact settings and cleanup", ContactSettingsAndCleanup},
+                          {"Legacy Physicalize count width", LegacyPhysicalizeCount},
                           {"Physicalize, impulse and global behaviors", PhysicalizeAndGlobals},
                           {"Local multiball and double-anchor support", MultiBallAndDoubleAnchor},
                           {"Buoyancy reinstall after reset", BuoyancyReset}};
