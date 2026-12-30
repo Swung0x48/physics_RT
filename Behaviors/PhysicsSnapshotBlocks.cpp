@@ -76,33 +76,33 @@ static CKERROR SnapshotPrototype(CKBehaviorPrototype **pproto, CKSTRING name, CK
 
 static CKERROR CreatePhysicsSnapshotSaveProto(CKBehaviorPrototype **pproto)
 {
-    return SnapshotPrototype(pproto, "TT Physics Snapshot Save", PhysicsSnapshotSave);
+    return SnapshotPrototype(pproto, "Physics Snapshot Save", PhysicsSnapshotSave);
 }
 
 CKObjectDeclaration *FillBehaviorPhysicsSnapshotSaveDecl()
 {
-    return SnapshotDeclaration("TT Physics Snapshot Save", "Save physics in a slot. Scripts are not saved or restored.",
+    return SnapshotDeclaration("Physics Snapshot Save", "Save physics in a slot. Scripts are not saved or restored.",
                                CKGUID(0x63b7c41d, 0x2e57af98), CreatePhysicsSnapshotSaveProto);
 }
 
 static CKERROR CreatePhysicsSnapshotLoadProto(CKBehaviorPrototype **pproto)
 {
-    return SnapshotPrototype(pproto, "TT Physics Snapshot Load", PhysicsSnapshotLoad);
+    return SnapshotPrototype(pproto, "Physics Snapshot Load", PhysicsSnapshotLoad);
 }
 
 CKObjectDeclaration *FillBehaviorPhysicsSnapshotLoadDecl()
 {
-    return SnapshotDeclaration("TT Physics Snapshot Load", "Restore physics from a slot. Scripts keep running where they are.",
+    return SnapshotDeclaration("Physics Snapshot Load", "Restore physics from a slot. Scripts keep running where they are.",
                                CKGUID(0x5d9ab843, 0x77130ec6), CreatePhysicsSnapshotLoadProto);
 }
 
 static CKERROR CreatePhysicsSnapshotFreeProto(CKBehaviorPrototype **pproto)
 {
-    return SnapshotPrototype(pproto, "TT Physics Snapshot Free", PhysicsSnapshotFree);
+    return SnapshotPrototype(pproto, "Physics Snapshot Free", PhysicsSnapshotFree);
 }
 
 CKObjectDeclaration *FillBehaviorPhysicsSnapshotFreeDecl()
 {
-    return SnapshotDeclaration("TT Physics Snapshot Free", "Free a physics slot. This does not restore scripts.",
+    return SnapshotDeclaration("Physics Snapshot Free", "Free a physics slot. This does not restore scripts.",
                                CKGUID(0x3a5486bc, 0x09cd62ef), CreatePhysicsSnapshotFreeProto);
 }
