@@ -609,7 +609,8 @@ static bool AppendHullData(XArray<XBYTE> &key, const void *data, int count, XDWO
         key.Reserve(size * 2);
     key.Resize(size);
     if (stride != width)
-        return VxCopyStructure(count, key.Begin() + offset, width, width, data, stride) != FALSE;
+        // The retail SDK declares the read-only source argument as void *.
+        return VxCopyStructure(count, key.Begin() + offset, width, width, const_cast<void *>(data), stride) != FALSE;
     memcpy(key.Begin() + offset, data, size - offset);
     return true;
 }
