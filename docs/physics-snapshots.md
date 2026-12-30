@@ -11,9 +11,9 @@ The same number in another manager names an independent slot.
 
 | Block | Success | Failure |
 | --- | --- | --- |
-| Physics Snapshot Save | Out, Bytes saved, empty Reason | Failed, Bytes 0, Reason |
-| Physics Snapshot Load | Out, empty Reason | Failed, Reason |
-| Physics Snapshot Free | Out, including an absent slot | |
+| Save Physics Snapshot | Out, Bytes saved, empty Reason | Failed, Bytes 0, Reason |
+| Load Physics Snapshot | Out, empty Reason | Failed, Reason |
+| Free Physics Snapshot | Out, including an absent slot | |
 
 Save replaces a slot only after capture succeeds. Load keeps it for reuse.
 Free releases the bytes. Destroying the environment releases all slots.

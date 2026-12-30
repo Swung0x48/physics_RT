@@ -76,33 +76,33 @@ static CKERROR SnapshotPrototype(CKBehaviorPrototype **pproto, CKSTRING name, CK
 
 static CKERROR CreatePhysicsSnapshotSaveProto(CKBehaviorPrototype **pproto)
 {
-    return SnapshotPrototype(pproto, "Physics Snapshot Save", PhysicsSnapshotSave);
+    return SnapshotPrototype(pproto, "Save Physics Snapshot", PhysicsSnapshotSave);
 }
 
 CKObjectDeclaration *FillBehaviorPhysicsSnapshotSaveDecl()
 {
-    return SnapshotDeclaration("Physics Snapshot Save", "Save physics in a slot. Scripts are not saved or restored.",
+    return SnapshotDeclaration("Save Physics Snapshot", "Save physics in a slot. Scripts are not saved or restored.",
                                CKGUID(0x63b7c41d, 0x2e57af98), CreatePhysicsSnapshotSaveProto);
 }
 
 static CKERROR CreatePhysicsSnapshotLoadProto(CKBehaviorPrototype **pproto)
 {
-    return SnapshotPrototype(pproto, "Physics Snapshot Load", PhysicsSnapshotLoad);
+    return SnapshotPrototype(pproto, "Load Physics Snapshot", PhysicsSnapshotLoad);
 }
 
 CKObjectDeclaration *FillBehaviorPhysicsSnapshotLoadDecl()
 {
-    return SnapshotDeclaration("Physics Snapshot Load", "Restore physics from a slot. Scripts keep running where they are.",
+    return SnapshotDeclaration("Load Physics Snapshot", "Restore physics from a slot. Scripts keep running where they are.",
                                CKGUID(0x5d9ab843, 0x77130ec6), CreatePhysicsSnapshotLoadProto);
 }
 
 static CKERROR CreatePhysicsSnapshotFreeProto(CKBehaviorPrototype **pproto)
 {
-    return SnapshotPrototype(pproto, "Physics Snapshot Free", PhysicsSnapshotFree);
+    return SnapshotPrototype(pproto, "Free Physics Snapshot", PhysicsSnapshotFree);
 }
 
 CKObjectDeclaration *FillBehaviorPhysicsSnapshotFreeDecl()
 {
-    return SnapshotDeclaration("Physics Snapshot Free", "Free a physics slot. This does not restore scripts.",
+    return SnapshotDeclaration("Free Physics Snapshot", "Free a physics slot. This does not restore scripts.",
                                CKGUID(0x3a5486bc, 0x09cd62ef), CreatePhysicsSnapshotFreeProto);
 }
