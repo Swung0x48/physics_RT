@@ -1,4 +1,5 @@
 #include "PhysicsCallback.h"
+#include "Snapshot/BehaviorState.h"
 
 #include "CKIpionManager.h"
 
@@ -148,21 +149,21 @@ void PhysicsCallbackContainer::Process(PhysicsCallback *callback)
     UpdateHasCallbacks();
 }
 
-PhysicsCallback *BmmoMakeCallback_Force(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_WakeUp(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_CollisionDetection(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_BallJoint(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_Hinge(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_Slider(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_Spring(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_Buoyancy(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_ContinuousContact(CKIpionManager *man, CKBehavior *beh);
-PhysicsCallback *BmmoMakeCallback_DeleteCollisionSurfaces(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeForceCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeWakeUpCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeCollisionDetectionCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeBallJointCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeHingeCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeSliderCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeSpringCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeBuoyancyCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeContinuousContactCallback(CKIpionManager *man, CKBehavior *beh);
+PhysicsCallback *MakeDeleteCollisionSurfacesCallback(CKIpionManager *man, CKBehavior *beh);
 
 // The callback the block's own function would queue, constructed - not
 // executed and not queued - keyed by the block's prototype (the files'
 // SetGuid lines).  NULL for any other prototype.
-extern "C" void *BmmoPhysicsCallbackMake(CKIpionManager *man, CKBehavior *beh)
+extern "C" void *MakePhysicsCallback(CKIpionManager *man, CKBehavior *beh)
 {
     if (!man || !beh)
         return NULL;
@@ -171,16 +172,16 @@ extern "C" void *BmmoPhysicsCallbackMake(CKIpionManager *man, CKBehavior *beh)
         CKDWORD d1, d2;
         PhysicsCallback *(*make)(CKIpionManager *, CKBehavior *);
     } kMakers[] = {
-        {0x56e20c57, 0x0b926068, BmmoMakeCallback_Force},
-        {0x38b851b5, 0x72ca74ac, BmmoMakeCallback_WakeUp},
-        {0x7435488d, 0x201d1188, BmmoMakeCallback_CollisionDetection},
-        {0x5e624f0a, 0x35160450, BmmoMakeCallback_BallJoint},
-        {0x41cd3653, 0x0de60c1d, BmmoMakeCallback_Hinge},
-        {0x2973360e, 0x23d31aa7, BmmoMakeCallback_Slider},
-        {0x24a06a3a, 0x07100fce, BmmoMakeCallback_Spring},
-        {0x2c015f2b, 0x5b147512, BmmoMakeCallback_Buoyancy},
-        {0x199e4cf1, 0x545a78fe, BmmoMakeCallback_ContinuousContact},
-        {0x53bf75aa, 0x770c7021, BmmoMakeCallback_DeleteCollisionSurfaces},
+        {0x56e20c57, 0x0b926068, MakeForceCallback},
+        {0x38b851b5, 0x72ca74ac, MakeWakeUpCallback},
+        {0x7435488d, 0x201d1188, MakeCollisionDetectionCallback},
+        {0x5e624f0a, 0x35160450, MakeBallJointCallback},
+        {0x41cd3653, 0x0de60c1d, MakeHingeCallback},
+        {0x2973360e, 0x23d31aa7, MakeSliderCallback},
+        {0x24a06a3a, 0x07100fce, MakeSpringCallback},
+        {0x2c015f2b, 0x5b147512, MakeBuoyancyCallback},
+        {0x199e4cf1, 0x545a78fe, MakeContinuousContactCallback},
+        {0x53bf75aa, 0x770c7021, MakeDeleteCollisionSurfacesCallback},
     };
     const CKGUID guid = beh->GetPrototypeGuid();
     for (size_t i = 0; i < sizeof(kMakers) / sizeof(kMakers[0]); ++i)
@@ -191,7 +192,7 @@ extern "C" void *BmmoPhysicsCallbackMake(CKIpionManager *man, CKBehavior *beh)
     return NULL;
 }
 
-static void BmmoPhysicsCallbackRecount(PhysicsCallbackContainer *queue)
+static void UpdatePhysicsCallbackFlag(PhysicsCallbackContainer *queue)
 {
     queue->m_HasCallbacks = FALSE;
     for (int k = 0; k < 3; ++k)
@@ -206,21 +207,21 @@ static void BmmoPhysicsCallbackRecount(PhysicsCallbackContainer *queue)
 
 // One entry out of the PreSimulate queue (remove_at keeps the order of the
 // rest), not deleted.  NULL when there is no such entry.
-extern "C" void *BmmoPhysicsCallbackDetach(CKIpionManager *man, int slot, int index)
+extern "C" void *DetachPhysicsCallback(CKIpionManager *man, int slot, int index)
 {
     PhysicsCallbackContainer *queue = man ? man->m_PreSimulateCallbacks : NULL;
     if (!queue || slot < 0 || slot >= 3 || index < 0 || index >= queue->m_Callbacks[slot].len())
         return NULL;
     PhysicsCallback *pc = queue->m_Callbacks[slot].element_at(index);
     queue->m_Callbacks[slot].remove_at(index);
-    BmmoPhysicsCallbackRecount(queue);
+    UpdatePhysicsCallbackFlag(queue);
     return pc;
 }
 
 // One entry into the PreSimulate queue at `index` (len appends): appended,
 // then moved down with swap_elems (insert_after cannot insert at 0).  Returns
 // 1, or 0 for a bad slot or index.
-extern "C" int BmmoPhysicsCallbackInsert(CKIpionManager *man, int slot, int index, void *cb)
+extern "C" int InsertPhysicsCallback(CKIpionManager *man, int slot, int index, void *cb)
 {
     PhysicsCallbackContainer *queue = man ? man->m_PreSimulateCallbacks : NULL;
     if (!queue || !cb || slot < 0 || slot >= 3 || index < 0 || index > queue->m_Callbacks[slot].len())
@@ -233,8 +234,8 @@ extern "C" int BmmoPhysicsCallbackInsert(CKIpionManager *man, int slot, int inde
     return 1;
 }
 
-// An entry made by BmmoPhysicsCallbackMake or detached, deleted (virtual).
-extern "C" void BmmoPhysicsCallbackFree(void *cb)
+// An entry made by MakePhysicsCallback or detached, deleted (virtual).
+extern "C" void FreePhysicsCallback(void *cb)
 {
     delete (PhysicsCallback *)cb;
 }

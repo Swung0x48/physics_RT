@@ -95,7 +95,7 @@ int PhysicsWakeUp(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-PhysicsCallback *BmmoMakeCallback_WakeUp(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeWakeUpCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsWakeUpCallback(man, beh);
 }

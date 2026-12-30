@@ -84,7 +84,7 @@ int DeleteCollisionSurfaces(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-PhysicsCallback *BmmoMakeCallback_DeleteCollisionSurfaces(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeDeleteCollisionSurfacesCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new DeleteCollisionSurfacesCallback(man, beh);
 }

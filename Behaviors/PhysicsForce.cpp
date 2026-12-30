@@ -6,6 +6,7 @@
 /////////////////////////////////////////////////////
 /////////////////////////////////////////////////////
 #include "PhysicsSDK.h"
+#include "../Snapshot/BehaviorState.h"
 
 #include "CKIpionManager.h"
 
@@ -70,8 +71,10 @@ CKERROR CreatePhysicsForceProto(CKBehaviorPrototype **pproto)
 class PhysicsControllerForce : public IVP_Controller_Independent
 {
 public:
-    PhysicsControllerForce(IVP_Real_Object *obj, const IVP_U_Point &pos, const IVP_U_Point &force)
+    PhysicsControllerForce(IVP_Real_Object *obj, const IVP_U_Point &pos, const IVP_U_Point &force, CK_ID behavior)
+        : m_Behavior(behavior)
     {
+        m_Name[0] = 0;
         m_Core = obj ? obj->get_core() : nullptr;
         m_Position = pos;
         m_Force.set(&force);
@@ -114,9 +117,16 @@ public:
 
     IVP_CONTROLLER_PRIORITY get_controller_priority() { return IVP_CP_ACTUATOR; };
 
-    const char *get_controller_name() { return m_Name[0] ? m_Name : IVP_Controller_Independent::get_controller_name(); }
-    void SetBehavior(CK_ID id) { snprintf(m_Name, sizeof(m_Name), "rt:force/%u", (unsigned)id); }
-    char m_Name[32] = "";
+    const char *get_controller_name() override
+    {
+        // The solver needs a stable label when it captures or matches a controller.
+        if (!m_Name[0])
+            snprintf(m_Name, sizeof(m_Name), "rt:force/%u", (unsigned)m_Behavior);
+        return m_Name;
+    }
+
+    CK_ID m_Behavior;
+    char m_Name[32];
     IVP_Core *m_Core;
     IVP_U_Point m_Position;
     IVP_U_Float_Point m_Force;
@@ -196,8 +206,7 @@ public:
             mat.vimult4(&p1, &pos);
         }
 
-        PhysicsControllerForce *controller = new PhysicsControllerForce(obj, pos, force);
-        controller->SetBehavior(beh->GetID());
+        PhysicsControllerForce *controller = new PhysicsControllerForce(obj, pos, force, beh->GetID());
         beh->SetLocalParameterValue(0, &controller);
 
         return 1;
@@ -272,12 +281,12 @@ CKERROR PhysicsForceCallBack(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-PhysicsCallback *BmmoMakeCallback_Force(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeForceCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsForceCallback(man, beh);
 }
 
-extern "C" int BmmoPhysicsForceBlockState(CKBehavior *beh, int *exists, double pos[3], double force[3])
+extern "C" int GetPhysicsForce(CKBehavior *beh, int *exists, double pos[3], double force[3])
 {
     if (!beh || !exists || !pos || !force)
         return 0;
@@ -292,7 +301,7 @@ extern "C" int BmmoPhysicsForceBlockState(CKBehavior *beh, int *exists, double p
     return 1;
 }
 
-extern "C" int BmmoPhysicsForceBlockRestore(CKBehavior *beh, int exists, const double pos[3], const double force[3])
+extern "C" int SetPhysicsForce(CKBehavior *beh, int exists, const double pos[3], const double force[3])
 {
     if (!beh || !pos || !force)
         return 0;
@@ -321,8 +330,7 @@ extern "C" int BmmoPhysicsForceBlockRestore(CKBehavior *beh, int exists, const d
         return 0;
     IVP_U_Point p(pos[0], pos[1], pos[2]);
     IVP_U_Point f(force[0], force[1], force[2]);
-    controller = new PhysicsControllerForce(po->m_RealObject, p, f);
-    controller->SetBehavior(beh->GetID());
+    controller = new PhysicsControllerForce(po->m_RealObject, p, f, beh->GetID());
     beh->SetLocalParameterValue(0, &controller);
     return 1;
 }
@@ -349,8 +357,7 @@ bool PhysicsForceAttach(CKIpionManager& manager, CKBehavior* b, CK_ID id, const 
     auto it = manager.m_PhysicsObjects.Find(id);
     if (id && it == manager.m_PhysicsObjects.End()) return false;
     IVP_U_Point p(pos[0], pos[1], pos[2]), v(force[0], force[1], force[2]);
-    auto* f = new PhysicsControllerForce(id ? (*it).m_RealObject : nullptr, p, v);
-    f->SetBehavior(b->GetID());
+    auto* f = new PhysicsControllerForce(id ? (*it).m_RealObject : nullptr, p, v, b->GetID());
     b->SetLocalParameterValue(0, &f);
     return true;
 }

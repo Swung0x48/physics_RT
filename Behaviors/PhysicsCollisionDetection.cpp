@@ -6,6 +6,7 @@
 /////////////////////////////////////////////////////
 /////////////////////////////////////////////////////
 #include "PhysicsSDK.h"
+#include "../Snapshot/BehaviorState.h"
 
 #include "CKIpionManager.h"
 
@@ -252,7 +253,7 @@ public:
     }
 };
 
-PhysicsCallback *BmmoMakeCallback_CollisionDetection(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeCollisionDetectionCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsCollDetectionCallback(man, beh);
 }
@@ -328,19 +329,7 @@ CKERROR PhysicsCollDetectionCallBack(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-// Ballance TAS Studio savestates (common patch 0009): the block's listener as plain values, and the listener made
-// again from them. The listener lives on the body's IVP object and its last hit time gates the block's output, so a
-// restore to a time the block listened (its body made again, or the level ended since) must give it back.
-struct BtsCollDetectionImage
-{
-    int exists;               // the block holds a listener
-    CK_ID body;               // the entity of the body it listens to (0: that body was deleted)
-    unsigned char time[16];   // m_Time as it is held
-    float sleepAfterwards, minSpeed, maxSpeed;
-    int collisionID;
-};
-
-void BtsCollDetectionGet(CKBehavior *beh, BtsCollDetectionImage *out)
+void GetPhysicsCollisionListener(CKBehavior *beh, PhysicsCollisionListenerState *out)
 {
     memset(out, 0, sizeof(*out));
     PhysicsCollDetectionListener *listener = NULL;
@@ -359,7 +348,7 @@ void BtsCollDetectionGet(CKBehavior *beh, BtsCollDetectionImage *out)
 
 // The live listener deleted and the image's made on its body (false when the body has no physics object; the block
 // then holds none). An unchanged listener on the same body only gets its time back.
-bool BtsCollDetectionSet(CKBehavior *beh, const BtsCollDetectionImage *in)
+bool SetPhysicsCollisionListener(CKBehavior *beh, const PhysicsCollisionListenerState *in)
 {
     PhysicsCollDetectionListener *listener = NULL;
     beh->GetLocalParameterValue(0, &listener);

@@ -1,4 +1,4 @@
-// Joint anchors and controller order, moved from the host physics bridge.
+// Joint anchors and controller order.
 // See Snapshot/LICENSE. Core-relative anchors must survive removal of a body.
 #include "../PhysicsSDK.h"
 #include "../CKIpionManager.h"

@@ -261,7 +261,7 @@ CKERROR PhysicsBuoyancyCallBack(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-PhysicsCallback *BmmoMakeCallback_Buoyancy(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeBuoyancyCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsBuoyancyCallback(man, beh);
 }

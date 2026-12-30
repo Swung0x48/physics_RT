@@ -48,13 +48,13 @@ struct Stream {
 struct Recipe {
     uint64_t life = 0;
     VxMatrix matrix;
-    std::vector<CK_ID> convex, concave;
     std::vector<VxVector> centers;
     std::vector<float> radii;
-    float radius, mass, linear, angular, friction, elasticity;
+    float radius, mass, linear, angular;
+    float friction = 0, elasticity = 0;
     CKBOOL fixed, frozen, collision, automatic;
     VxVector center;
-    std::string name, surface, group;
+    std::string surface, group;
     bool transfer(Stream stream);
 };
 

@@ -24,13 +24,6 @@ bool matches(const Surface& stored, const IVP_Compact_Surface* shape) {
            !std::memcmp(stored.bytes.data(), shape, stored.bytes.size());
 }
 
-bool valid(CKContext& ck, const Recipe& recipe) {
-    for (auto* meshes : {&recipe.convex, &recipe.concave})
-        for (auto key : *meshes)
-            if (key && !CKIsChildClassOf(ck.GetObject(key), CKCID_MESH)) return false;
-    return recipe.centers.size() == recipe.radii.size();
-}
-
 struct Muted {
     CKIpionManager& manager;
     explicit Muted(CKIpionManager& m) : manager(m) { manager.m_RestoringSnapshot = true; }
@@ -42,9 +35,8 @@ struct Muted {
 bool physics_rt::Recipe::transfer(Stream stream) {
     return stream.fields(life, matrix, radius, mass, linear, angular, friction, elasticity,
                          fixed, frozen, collision, automatic, center) &&
-           stream.array(convex) && stream.array(concave) &&
            stream.array(centers) && stream.array(radii) &&
-           stream.text(name) && stream.text(surface) && stream.text(group);
+           stream.text(surface) && stream.text(group);
 }
 
 void PhysicsWorldState::Clear() {
@@ -59,25 +51,20 @@ void PhysicsWorldState::Created(const CKIpionManager::PhysicsCreateParams& p) {
     if (manager_.m_RestoringSnapshot) return;
     auto& r = live_[p.target->GetID()];
     r.life = ++generation_;
-    r.name = p.target->GetName() ? p.target->GetName() : "";
     r.matrix = p.target->GetWorldMatrix();
     r.radius = p.ballRadius;
     r.mass = p.mass;
     r.linear = p.linearSpeedDampening;
     r.angular = p.rotSpeedDampening;
-    r.friction = p.material ? float(p.material->get_friction_factor()) : 0.0f;
-    r.elasticity = p.material ? float(p.material->get_elasticity()) : 0.0f;
     r.fixed = p.fixed;
     r.frozen = p.startFrozen;
     r.collision = p.enableCollision;
     r.automatic = p.autoCalcMassCenter;
     r.center = p.shiftMassCenter ? *p.shiftMassCenter : VxVector(0, 0, 0);
     r.surface = p.collisionSurface ? p.collisionSurface : "";
-    r.group = p.collisionGroup ? p.collisionGroup : "";
-    r.convex.resize(p.convexCount);
-    r.concave.resize(p.concaveCount);
-    for (int i = 0; i < p.convexCount; ++i) r.convex[i] = p.convexes[i] ? p.convexes[i]->GetID() : 0;
-    for (int i = 0; i < p.concaveCount; ++i) r.concave[i] = p.concaves[i] ? p.concaves[i]->GetID() : 0;
+    // The creation arrays are borrowed. Multi-ball offsets and radii are
+    // lost after construction. Named polygon geometry is still available
+    // from the surface cache and is read only when taking a snapshot.
     r.centers.resize(p.ballCount);
     r.radii.resize(p.ballCount);
     for (int i = 0; i < p.ballCount; ++i) {
@@ -90,13 +77,12 @@ bool PhysicsWorldState::create(CK_ID id, Recipe& r) {
     auto& ck = *manager_.m_Context;
     auto* entity = static_cast<CK3dEntity*>(ck.GetObject(id));
     entity->SetWorldMatrix(r.matrix, TRUE);
-    std::vector<CKMesh*> convex, concave;
-    for (auto key : r.convex) convex.push_back(static_cast<CKMesh*>(ck.GetObject(key)));
-    for (auto key : r.concave) concave.push_back(static_cast<CKMesh*>(ck.GetObject(key)));
+    if (r.centers.empty() && !r.surface.empty() && !manager_.GetCollisionSurface(r.surface.c_str()))
+        return false;
     auto* material = new IVP_Material_Simple(r.friction, r.elasticity);
     int rc = manager_.CreatePhysicsObjectOnParameters(
-        entity, int(convex.size()), convex.data(), int(r.centers.size()), r.centers.data(), r.radii.data(),
-        int(concave.size()), concave.data(), r.radius, r.surface.data(), r.automatic ? nullptr : &r.center,
+        entity, 0, nullptr, int(r.centers.size()), r.centers.data(), r.radii.data(),
+        0, nullptr, r.radius, r.surface.data(), r.automatic ? nullptr : &r.center,
         r.fixed, material, r.mass, r.group.empty() ? nullptr : r.group.data(), r.frozen, r.collision, r.automatic,
         r.linear, r.angular);
     if (rc != CK_OK) {
@@ -132,10 +118,21 @@ CKSTRING PhysicsWorldState::Save(CKSnapshotWriter& out) const {
         auto it = m.m_PhysicsObjects.Find(key);
         if (it == m.m_PhysicsObjects.End()) continue;
         auto* real = (*it).m_RealObject;
-        const auto* name = real ? real->get_name() : nullptr;
-        if (!name || body.name != name) return "solver name differs from the body recipe";
+        if (!real || !real->get_name()) return "missing solver body name";
+        std::string name = real->get_name();
+        auto* entity = m.m_Context->GetObject(key);
+        if (!entity || !entity->GetName() || name != entity->GetName()) return "physics entity renamed";
+        if (body.centers.empty() && !body.surface.empty() &&
+            m.GetCollisionSurface(body.surface.c_str()) != real->get_surface_manager())
+            return "missing or replaced collision surface";
+        auto record = body;
+        // These properties are still available on the live body.
+        record.group = real->nocoll_group_ident;
+        auto* material = real->l_default_material;
+        record.friction = material ? float(material->get_friction_factor()) : 0.0f;
+        record.elasticity = material ? float(material->get_elasticity()) : 0.0f;
         auto id = key;
-        if (!io.field(id) || !const_cast<Recipe&>(body).transfer(io)) return "body record";
+        if (!io.field(id) || !io.text(name) || !record.transfer(io)) return "body record";
         --count;
     }
     if (count) return "body without a creation record";
@@ -193,9 +190,10 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
         CK_ID id;
         if (!io.field(id) || !CKIsChildClassOf(ck.GetObject(id), CKCID_3DENTITY)) return "missing physics entity";
         auto& r = target[id];
-        if (!r.transfer(io) || !valid(ck, r)) return "invalid body recipe";
-        auto* name = ck.GetObject(id)->GetName();
-        if (!name || r.name != name) return "physics entity renamed";
+        std::string name;
+        if (!io.text(name) || !r.transfer(io) || r.centers.size() != r.radii.size()) return "invalid body recipe";
+        auto* current = ck.GetObject(id)->GetName();
+        if (!current || name != current) return "physics entity renamed";
         auto now = live_.find(id);
         if (now == live_.end() || now->second.life != r.life ||
             m.m_PhysicsObjects.Find(id) == m.m_PhysicsObjects.End()) create_ids.push_back(id);

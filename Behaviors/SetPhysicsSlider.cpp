@@ -208,7 +208,7 @@ CKERROR SetPhysicsSliderCallBack(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-PhysicsCallback *BmmoMakeCallback_Slider(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeSliderCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsSliderCall(man, beh);
 }

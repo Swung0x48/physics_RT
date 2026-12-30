@@ -210,7 +210,7 @@ CKERROR PhysicsHingeCallBack(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-PhysicsCallback *BmmoMakeCallback_Hinge(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeHingeCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsHingeCallback(man, beh);
 }

@@ -6,6 +6,7 @@
 /////////////////////////////////////////////////////
 /////////////////////////////////////////////////////
 #include "PhysicsSDK.h"
+#include "../Snapshot/BehaviorState.h"
 
 #include "CKIpionManager.h"
 
@@ -167,7 +168,7 @@ public:
     }
 };
 
-PhysicsCallback *BmmoMakeCallback_Spring(CKIpionManager *man, CKBehavior *beh)
+PhysicsCallback *MakeSpringCallback(CKIpionManager *man, CKBehavior *beh)
 {
     return new PhysicsSpringCall(man, beh);
 }
@@ -242,21 +243,7 @@ CKERROR SetPhysicsSpringCallBack(const CKBehaviorContext &behcontext)
 
 #include "ivp_anchor.hxx"
 
-// Ballance TAS Studio savestates (common patch 0009): the block's spring as plain values, so a restore can make it
-// again on its bodies (BtsSpringRelease, then BtsSpringMake once the bodies exist). The anchors are kept in object and
-// core space and written back raw: a spring made from world coordinates would round them.
-struct BtsSpringImage
-{
-    int exists;            // 1: the block holds a spring
-    CK_ID body[2];         // the anchors' entities: the block's target and its Object2
-    float objectPos[2][3]; // each anchor in its object's space
-    float corePos[2][3];   // and in its core's space
-    float length, constant, damp, relPosDamp;
-    int onlyStretch;
-};
-
-// The block's two entities, when both have a body now.
-static bool BtsSpringBodies(CKBehavior *beh, CKIpionManager *man, PhysicsObject **po)
+static bool SpringBodies(CKBehavior *beh, CKIpionManager *man, PhysicsObject **po)
 {
     CK3dEntity *ent[2] = {(CK3dEntity *)beh->GetTarget(), (CK3dEntity *)beh->GetInputParameterObject(OBJECT2)};
     for (int i = 0; i < 2; ++i)
@@ -268,7 +255,7 @@ static bool BtsSpringBodies(CKBehavior *beh, CKIpionManager *man, PhysicsObject 
     return true;
 }
 
-void BtsSpringGet(CKBehavior *beh, BtsSpringImage *out)
+void GetPhysicsSpring(CKBehavior *beh, PhysicsSpringState *out)
 {
     memset(out, 0, sizeof(*out));
     IVP_Actuator_Spring *spring = NULL;
@@ -279,7 +266,7 @@ void BtsSpringGet(CKBehavior *beh, BtsSpringImage *out)
     PhysicsObject *po[2];
     out->exists = 1;
     // A spring whose body is gone went with it (IVP deletes an object's actuators): only its address is left.
-    if (!BtsSpringBodies(beh, man, po))
+    if (!SpringBodies(beh, man, po))
     {
         out->exists = -1;
         return;
@@ -303,27 +290,27 @@ void BtsSpringGet(CKBehavior *beh, BtsSpringImage *out)
 }
 
 // Lets the block's spring go, as its reset does, without touching a spring its body took with it.
-void BtsSpringRelease(CKBehavior *beh)
+void ReleasePhysicsSpring(CKBehavior *beh)
 {
     IVP_Actuator_Spring *spring = NULL;
     beh->GetLocalParameterValue(0, &spring);
     CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
     PhysicsObject *po[2];
-    if (spring && man && man->GetEnvironment() && BtsSpringBodies(beh, man, po))
+    if (spring && man && man->GetEnvironment() && SpringBodies(beh, man, po))
         delete spring;
     spring = NULL;
     beh->SetLocalParameterValue(0, &spring);
 }
 
 // Makes the spring of an image on the block's bodies (the block holds none). False when a body is missing.
-bool BtsSpringMake(CKBehavior *beh, const BtsSpringImage *in)
+bool CreatePhysicsSpring(CKBehavior *beh, const PhysicsSpringState *in)
 {
-    BtsSpringRelease(beh);
+    ReleasePhysicsSpring(beh);
     if (in->exists != 1)
         return in->exists == 0;
     CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
     PhysicsObject *po[2];
-    if (!man || !man->GetEnvironment() || !BtsSpringBodies(beh, man, po))
+    if (!man || !man->GetEnvironment() || !SpringBodies(beh, man, po))
         return false;
     if (((CK3dEntity *)beh->GetTarget())->GetID() != in->body[0] ||
         ((CK3dEntity *)beh->GetInputParameterObject(OBJECT2))->GetID() != in->body[1])
