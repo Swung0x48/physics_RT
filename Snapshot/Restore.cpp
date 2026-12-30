@@ -304,7 +304,7 @@ namespace physics_rt::savestate {
             for (size_t i = 0; i < n_obj; ++i) {
                 const object_record& o = world_.objects[i];
                 const std::string who = "object '" + o.name + "'";
-                if (i > 0 && !(world_.objects[i - 1].name < o.name)) return bad("objects not sorted by name at " + who);
+                if (i > 0 && o.name < world_.objects[i - 1].name) return bad("objects not sorted by name at " + who);
                 if (o.core.unit != -1 && !in(o.core.unit, n_units)) return bad(who + " names unit " + std::to_string(o.core.unit));
                 if (!controllers_ok(o.core.controllers)) return bad(who + " has a bad controller descriptor");
                 for (const hull_entry& h : o.hull) {

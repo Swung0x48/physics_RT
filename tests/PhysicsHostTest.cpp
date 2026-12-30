@@ -816,6 +816,41 @@ static void HingeAxisNormalizationRounding()
     }
 }
 
+static void SnapshotWithSharedName()
+{
+    HostFixture f;
+    CK3dEntity *twins[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        twins[i] = f.Entity("Twin");
+        VxVector position(4.0f * i, 0, 0);
+        twins[i]->SetPosition(&position);
+        f.Ball(twins[i]);
+        IVP_Real_Object *object = f.manager->GetPhysicsObject(twins[i])->m_RealObject;
+        object->ensure_in_simulation_now();
+        object->get_core()->speed_change.set(1, 2 * i, 0);
+    }
+    auto run = [&](VxMatrix (&poses)[2])
+    {
+        for (int i = 0; i < 12; ++i)
+            f.manager->Simulate(16);
+        for (int i = 0; i < 2; ++i)
+            poses[i] = twins[i]->GetWorldMatrix();
+    };
+    VxMatrix saved[2], expected[2], actual[2];
+    run(saved);
+    std::vector<uint8_t> blob;
+    std::string error;
+    Check(f.manager->CaptureSnapshot(blob, error), "capture bodies that share a name");
+    run(expected);
+    for (int i = 0; i < 2; ++i)
+        Check(std::memcmp(&saved[i], &expected[i], sizeof(VxMatrix)) != 0, "both bodies move after the capture");
+    Check(f.manager->RestoreSnapshot(blob.data(), blob.size(), physics_rt::SnapshotStrict, error),
+          "restore bodies that share a name");
+    run(actual);
+    Check(std::memcmp(actual, expected, sizeof(actual)) == 0, "both bodies repeat their poses");
+}
+
 #ifdef CK2_ENABLE_RUNTIME_SNAPSHOT
 #include "PhysicsSnapshot.h"
 #include "CKRuntimeSnapshot.h"
@@ -926,6 +961,7 @@ int RunPhysicsHostTests(int &total)
 #ifdef CK2_ENABLE_RUNTIME_SNAPSHOT
                           {"Physics snapshot round trip", PhysicsSnapshotRoundTrip},
 #endif
+                          {"Snapshot of bodies that share a name", SnapshotWithSharedName},
                           {"Movement check seeds", MovementCheckSeeds},
                           {"Optional lookup timing", LookupTiming},
                           {"Velocity and profiler isolation", VelocityAndProfiler},

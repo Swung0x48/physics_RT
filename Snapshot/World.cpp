@@ -250,7 +250,8 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
             m.AddCollisionSurface(name.c_str(), new IVP_SurfaceManager_Polygon(data), data);
         }
         std::sort(create_ids.begin(), create_ids.end(), [&](CK_ID a, CK_ID b) {
-            return std::strcmp(ck.GetObject(a)->GetName(), ck.GetObject(b)->GetName()) < 0;
+            const int order = std::strcmp(ck.GetObject(a)->GetName(), ck.GetObject(b)->GetName());
+            return order ? order < 0 : a < b;
         });
         for (CK_ID key : create_ids)
             if (!create(key, target.at(key))) return false;
