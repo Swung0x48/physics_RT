@@ -248,3 +248,8 @@ CKERROR PhysicsBallJointCallBack(const CKBehaviorContext &behcontext)
 
     return CKBR_OK;
 }
+
+PhysicsCallback *BmmoMakeCallback_BallJoint(CKIpionManager *man, CKBehavior *beh)
+{
+    return new PhysicsBallJointCallback(man, beh);
+}

@@ -37,6 +37,10 @@ set(PHYSICS_RT_SOURCES
         PhysicsSnapshotSlots.h
         PhysicsSnapshotState.h
         Snapshot/Access.h
+        Snapshot/Joint.h
+        Snapshot/Joint.cpp
+        Snapshot/World.cpp
+        Snapshot/Controllers.cpp
         Snapshot/Internal.h
         Snapshot/Common.cpp
         Snapshot/Capture.cpp

@@ -1,4 +1,5 @@
 #include "CKIpionManager.h"
+#include "Snapshot/World.h"
 #include "PhysicsHullProvider.h"
 #ifdef CK2_ENABLE_RUNTIME_SNAPSHOT
 #include "PhysicsSnapshot.h"
@@ -261,10 +262,24 @@ CKIpionManager::CKIpionManager(CKContext *context)
 
     if (context->RegisterNewManager(this) == CKERR_MANAGERALREADYEXISTS)
         context->OutputToConsole("Manager already exists", TRUE);
+#if PHYSICS_WORLD_SNAPSHOTS
+    else
+        m_WorldState = new PhysicsWorldState(*this);
+#endif
 }
+
+#if PHYSICS_WORLD_SNAPSHOTS
+CKSnapshotSupport* CKIpionManager::GetSnapshotSupport() {
+    return m_WorldState;
+}
+#endif
 
 CKIpionManager::~CKIpionManager()
 {
+#if PHYSICS_WORLD_SNAPSHOTS
+    delete m_WorldState;
+    m_WorldState = nullptr;
+#endif
     DestroyEnvironment();
     DeleteCollisionSurfaces();
     delete m_ConvexCache;
@@ -491,6 +506,9 @@ void CKIpionManager::RemovePhysicsObject(CK3dEntity *entity)
         return;
 
     const CK_ID owner = entity->GetID();
+#if PHYSICS_WORLD_SNAPSHOTS
+    if (m_WorldState) m_WorldState->Removed(owner);
+#endif
     m_PhysicsObjects.Remove(owner);
     DeletePrivateCollisionSurface(owner);
     DeleteMaterial(owner);
@@ -515,6 +533,18 @@ int CKIpionManager::CreatePhysicsObjectOnParameters(CK3dEntity *target, int conv
         return CKERR_INVALIDPARAMETER;
 
     VxVector scale;
+    const PhysicsCreateParams createParams = {
+        target, convexCount, convexes, ballCount, ballPositions, ballRadii, concaveCount, concaves, ballRadius,
+        collisionSurface, shiftMassCenter, fixed, material, mass, collisionGroup, startFrozen, enableCollision,
+        autoCalcMassCenter, linearSpeedDampening, rotSpeedDampening};
+    struct CreateParamsScope
+    {
+        CKIpionManager *manager;
+        const PhysicsCreateParams *previous;
+        ~CreateParamsScope() { manager->m_CurrentCreate = previous; }
+    } createParamsScope = {this, m_CurrentCreate};
+    m_CurrentCreate = &createParams;
+
     target->GetScale(&scale);
 
     IVP_Real_Object *obj = NULL;
@@ -593,6 +623,9 @@ int CKIpionManager::CreatePhysicsObjectOnParameters(CK3dEntity *target, int conv
         if (fabsf(po.m_WorldScale[axis] - 1.0f) <= 2.0f * FLT_EPSILON)
             po.m_WorldScale[axis] = 1.0f;
     m_PhysicsObjects.Insert(target->GetID(), po);
+#if PHYSICS_WORLD_SNAPSHOTS
+    if (m_WorldState) m_WorldState->Created(createParams);
+#endif
 
     return CK_OK;
 }
@@ -888,6 +921,9 @@ void CKIpionManager::CreateEnvironment()
 
 void CKIpionManager::DestroyEnvironment(CKBOOL resetBehaviorHandles)
 {
+#if PHYSICS_WORLD_SNAPSHOTS
+    if (m_WorldState) m_WorldState->Clear();
+#endif
     m_Snapshots.clear();
     m_SnapshotHints = {};
     m_SnapshotGroups = nullptr;
@@ -1092,6 +1128,9 @@ void CKIpionManager::AddCollisionSurface(const char *name, IVP_SurfaceManager *c
     {
         m_CollisionSurfaces->add(name, collisionSurface);
         OwnCollisionSurface(collisionSurface, compactSurface);
+#if PHYSICS_WORLD_SNAPSHOTS
+        if (m_WorldState) m_WorldState->AddedSurface(name);
+#endif
     }
 }
 

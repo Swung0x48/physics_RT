@@ -72,7 +72,7 @@ class PhysicsControllerForce : public IVP_Controller_Independent
 public:
     PhysicsControllerForce(IVP_Real_Object *obj, const IVP_U_Point &pos, const IVP_U_Point &force)
     {
-        m_Core = obj->get_core();
+        m_Core = obj ? obj->get_core() : nullptr;
         m_Position = pos;
         m_Force.set(&force);
 
@@ -114,6 +114,9 @@ public:
 
     IVP_CONTROLLER_PRIORITY get_controller_priority() { return IVP_CP_ACTUATOR; };
 
+    const char *get_controller_name() { return m_Name[0] ? m_Name : IVP_Controller_Independent::get_controller_name(); }
+    void SetBehavior(CK_ID id) { snprintf(m_Name, sizeof(m_Name), "rt:force/%u", (unsigned)id); }
+    char m_Name[32] = "";
     IVP_Core *m_Core;
     IVP_U_Point m_Position;
     IVP_U_Float_Point m_Force;
@@ -194,6 +197,7 @@ public:
         }
 
         PhysicsControllerForce *controller = new PhysicsControllerForce(obj, pos, force);
+        controller->SetBehavior(beh->GetID());
         beh->SetLocalParameterValue(0, &controller);
 
         return 1;
@@ -267,3 +271,87 @@ CKERROR PhysicsForceCallBack(const CKBehaviorContext &behcontext)
 
     return CKBR_OK;
 }
+
+PhysicsCallback *BmmoMakeCallback_Force(CKIpionManager *man, CKBehavior *beh)
+{
+    return new PhysicsForceCallback(man, beh);
+}
+
+extern "C" int BmmoPhysicsForceBlockState(CKBehavior *beh, int *exists, double pos[3], double force[3])
+{
+    if (!beh || !exists || !pos || !force)
+        return 0;
+    PhysicsControllerForce *controller = NULL;
+    beh->GetLocalParameterValue(0, &controller);
+    *exists = controller ? 1 : 0;
+    for (int k = 0; k < 3; ++k)
+    {
+        pos[k] = controller ? controller->m_Position.k[k] : 0.0;
+        force[k] = controller ? controller->m_Force.k[k] : 0.0;
+    }
+    return 1;
+}
+
+extern "C" int BmmoPhysicsForceBlockRestore(CKBehavior *beh, int exists, const double pos[3], const double force[3])
+{
+    if (!beh || !pos || !force)
+        return 0;
+    PhysicsControllerForce *controller = NULL;
+    beh->GetLocalParameterValue(0, &controller);
+    if (!exists)
+    {
+        if (controller)
+        {
+            delete controller;
+            controller = NULL;
+            beh->SetLocalParameterValue(0, &controller);
+        }
+        return 1;
+    }
+    if (controller)
+    {
+        controller->m_Position.set(pos[0], pos[1], pos[2]);
+        controller->m_Force.set(force[0], force[1], force[2]);
+        return 1;
+    }
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
+    PhysicsObject *po = (ent && man) ? man->GetPhysicsObject(ent) : NULL;
+    if (!po || !po->m_RealObject)
+        return 0;
+    IVP_U_Point p(pos[0], pos[1], pos[2]);
+    IVP_U_Point f(force[0], force[1], force[2]);
+    controller = new PhysicsControllerForce(po->m_RealObject, p, f);
+    controller->SetBehavior(beh->GetID());
+    beh->SetLocalParameterValue(0, &controller);
+    return 1;
+}
+
+#if __has_include(<reck2/CKSnapshotManager.h>)
+// A target parameter can change while a force is attached. A deleted core
+// leaves a detached controller in the local until the next reset.
+bool PhysicsForceBody(CKIpionManager& manager, CKBehavior* b, CK_ID& id)
+{
+    PhysicsControllerForce* f = nullptr;
+    b->GetLocalParameterValue(0, &f);
+    id = 0;
+    if (!f || !f->m_Core) return true;
+    for (auto it = manager.m_PhysicsObjects.Begin(); it != manager.m_PhysicsObjects.End(); ++it)
+        if ((*it).m_RealObject && (*it).m_RealObject->get_core() == f->m_Core) {
+            id = it.GetKey();
+            return true;
+        }
+    return false;
+}
+
+bool PhysicsForceAttach(CKIpionManager& manager, CKBehavior* b, CK_ID id, const double* pos, const double* force)
+{
+    auto it = manager.m_PhysicsObjects.Find(id);
+    if (id && it == manager.m_PhysicsObjects.End()) return false;
+    IVP_U_Point p(pos[0], pos[1], pos[2]), v(force[0], force[1], force[2]);
+    auto* f = new PhysicsControllerForce(id ? (*it).m_RealObject : nullptr, p, v);
+    f->SetBehavior(b->GetID());
+    b->SetLocalParameterValue(0, &f);
+    return true;
+}
+#endif

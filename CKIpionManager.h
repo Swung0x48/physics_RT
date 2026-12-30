@@ -140,6 +140,31 @@ public:
     void SetLookupTimingOutsideProfiling(CKBOOL enabled) { m_TimeUnprofiledLookups = enabled; }
     void RemovePhysicsObject(CK3dEntity *entity);
 
+    struct PhysicsCreateParams
+    {
+        CK3dEntity *target;
+        int convexCount;
+        CKMesh **convexes;
+        int ballCount;
+        VxVector *ballPositions;
+        float *ballRadii;
+        int concaveCount;
+        CKMesh **concaves;
+        float ballRadius;
+        CKSTRING collisionSurface;
+        VxVector *shiftMassCenter;
+        CKBOOL fixed;
+        IVP_Material *material;
+        float mass;
+        CKSTRING collisionGroup;
+        CKBOOL startFrozen;
+        CKBOOL enableCollision;
+        CKBOOL autoCalcMassCenter;
+        float linearSpeedDampening;
+        float rotSpeedDampening;
+    };
+    const PhysicsCreateParams *m_CurrentCreate = nullptr;
+
     int CreatePhysicsObjectOnParameters(CK3dEntity *target, int convexCount, CKMesh **convexes,
                                         int ballCount, VxVector *ballPositions, float *ballRadii,
                                         int concaveCount, CKMesh **concaves, float ballRadius,
@@ -260,6 +285,9 @@ public:
 
     static void UpdateObjectWorldMatrix(IVP_Real_Object *obj);
 
+#if __has_include(<reck2/CKSnapshotManager.h>)
+    class CKSnapshotSupport* GetSnapshotSupport();
+#endif
     static CKIpionManager *GetManager(CKContext *context)
     {
         return (CKIpionManager *)context->GetManagerByGuid(TT_PHYSICS_MANAGER_GUID);
@@ -306,6 +334,7 @@ public:
     // Borrowed from the active collision filter until it detaches or the world ends.
     physics_rt::CollisionGroups *m_SnapshotGroups = nullptr;
     bool m_RestoringSnapshot = false;
+    class PhysicsWorldState* m_WorldState = nullptr;
 
 private:
     std::map<int, std::vector<unsigned char>> m_Snapshots;

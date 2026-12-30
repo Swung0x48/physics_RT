@@ -284,6 +284,11 @@ public:
     }
 };
 
+PhysicsCallback *BmmoMakeCallback_ContinuousContact(CKIpionManager *man, CKBehavior *beh)
+{
+    return new PhysicsContinuousContactCallback(man, beh);
+}
+
 int PhysicsContinuousContact(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
@@ -379,4 +384,138 @@ CKERROR PhysicsContinuousContactCallBack(const CKBehaviorContext &behcontext)
     }
 
     return CKBR_OK;
+}
+
+// Ballance TAS Studio savestates (common patch 0009): the block's contact data and the contact manager's records as
+// plain values, and both made again from them. The data's group outputs and the records (with their times) decide
+// when the block's "contact on" and "contact off" outputs fire; a restore across the body's death or the level end
+// must give them back.
+#define BTS_CONTACT_GROUPS 32
+struct BtsContactImage
+{
+    int exists;      // the block holds contact data
+    CK_ID target;    // the block's target when it was read
+    float timeDelayStart, timeDelayEnd;
+    int groupOutputCount;
+    int active[BTS_CONTACT_GROUPS];
+    int number[BTS_CONTACT_GROUPS];
+};
+struct BtsContactRecord
+{
+    unsigned char time[16];   // m_Time as it is held
+    int index;
+    CK_ID body;               // the record's physics object, by its entity
+};
+
+void BtsContactGet(CKBehavior *beh, BtsContactImage *out)
+{
+    memset(out, 0, sizeof(*out));
+    PhysicsContactData *data = NULL;
+    beh->GetLocalParameterValue(1, &data);
+    if (!data)
+        return;
+    out->exists = 1;
+    out->target = beh->GetTarget() ? beh->GetTarget()->GetID() : 0;
+    out->timeDelayStart = data->m_TimeDelayStart;
+    out->timeDelayEnd = data->m_TimeDelayEnd;
+    out->groupOutputCount = data->m_GroupOutputCount;
+    for (int i = 0; i < data->m_GroupOutputCount && i < BTS_CONTACT_GROUPS; ++i)
+    {
+        out->active[i] = data->m_GroupOutputs[i].active;
+        out->number[i] = data->m_GroupOutputs[i].number;
+    }
+}
+
+// Data still attached to the target's live body keeps its listener and gets the values; otherwise the live data is
+// cleared and made again as the block's callback makes it. False when the target has no body or too many groups.
+bool BtsContactSet(CKBehavior *beh, const BtsContactImage *in)
+{
+    CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
+    if (!man || in->groupOutputCount > BTS_CONTACT_GROUPS)
+        return false;
+    PhysicsContactData *data = NULL;
+    beh->GetLocalParameterValue(1, &data);
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    PhysicsObject *po = NULL;
+    if (ent)
+    {
+        PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Find(ent->GetID());
+        if (it != man->m_PhysicsObjects.End())
+            po = &*it;
+    }
+    if (data && (!in->exists || !po || po->m_ContactData != data || data->m_GroupOutputCount != in->groupOutputCount))
+    {
+        ClearPhysicsContactData(beh, man, data);
+        data = NULL;
+    }
+    if (!in->exists)
+        return true;
+    if (!po || !po->m_RealObject || (ent ? ent->GetID() : 0) != in->target)
+        return false;
+    if (!data)
+    {
+        if (po->m_ContactData)
+            return false;   // another block's data on this body
+        data = new PhysicsContactData(in->timeDelayStart, in->timeDelayEnd, in->groupOutputCount,
+                                      man->GetContactManager(), beh, po);
+        po->m_ContactData = data;
+        data->m_Listener = new PhysicsContactListener(po->m_RealObject, man);
+        beh->SetLocalParameterValue(1, &data);
+    }
+    data->m_TimeDelayStart = in->timeDelayStart;
+    data->m_TimeDelayEnd = in->timeDelayEnd;
+    for (int i = 0; i < in->groupOutputCount; ++i)
+    {
+        data->m_GroupOutputs[i].active = in->active[i];
+        data->m_GroupOutputs[i].number = in->number[i];
+    }
+    return true;
+}
+
+static CK_ID BtsBodyOf(CKIpionManager *man, PhysicsObject *po)
+{
+    for (PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Begin(); it != man->m_PhysicsObjects.End(); ++it)
+        if (&*it == po)
+            return it.GetKey();
+    return 0;
+}
+
+// The contact manager's records in their order (count returned; out holds at most max).
+int BtsContactRecordsGet(CKContext *context, BtsContactRecord *out, int max)
+{
+    CKIpionManager *man = CKIpionManager::GetManager(context);
+    PhysicsContactManager *cm = man ? man->GetContactManager() : NULL;
+    if (!cm)
+        return 0;
+    const int n = cm->GetRecordCount();
+    for (int i = 0; i < n && i < max; ++i)
+    {
+        PhysicsContactRecord *r = cm->GetRecord(i);
+        memset(&out[i], 0, sizeof(out[i]));
+        memcpy(out[i].time, &r->m_Time, sizeof(r->m_Time) < sizeof(out[i].time) ? sizeof(r->m_Time) : sizeof(out[i].time));
+        out[i].index = r->m_Index;
+        out[i].body = BtsBodyOf(man, r->m_PhysicsObject);
+    }
+    return n;
+}
+
+// Every record removed and the given ones added in order (false when a record's body has no physics object).
+bool BtsContactRecordsSet(CKContext *context, const BtsContactRecord *in, int count)
+{
+    CKIpionManager *man = CKIpionManager::GetManager(context);
+    PhysicsContactManager *cm = man ? man->GetContactManager() : NULL;
+    if (!cm)
+        return count == 0;
+    while (cm->GetRecordCount() > 0)
+        cm->RemoveRecord(cm->GetRecordCount() - 1);
+    for (int i = 0; i < count; ++i)
+    {
+        PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Find(in[i].body);
+        if (it == man->m_PhysicsObjects.End())
+            return false;
+        IVP_Time time;
+        memcpy(&time, in[i].time, sizeof(time));
+        cm->m_Records.add(new PhysicsContactRecord(time, in[i].index, &*it));
+    }
+    return true;
 }
