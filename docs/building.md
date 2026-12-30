@@ -58,7 +58,7 @@ the `physics_RT` checkout nested in that `BuildingBlocks` directory.
 
 The NeMo2 build also registers host tests when `CKBB_BUILD_TESTS`,
 `BUILD_TESTING` and `CKRE_BUILD_STATIC` are enabled. The host suite exercises
-the input/output ports and parameters of all 15 building blocks, behavior
+the input/output ports and parameters of all 18 building blocks, behavior
 execution, float rounding, matrix conversion, caching, scale, state access,
 callbacks and real teardown.
 IVP's 11 core tests and two extended-arithmetic tests are registered separately.

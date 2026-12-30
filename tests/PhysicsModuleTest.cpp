@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <cstdio>
 #include "PhysicsState.h"
+#include "PhysicsSnapshotSlots.h"
 
 int main(int argc, char **argv)
 {
@@ -20,6 +21,7 @@ int main(int argc, char **argv)
     PhysicsRTGetStateApi query =
         reinterpret_cast<PhysicsRTGetStateApi>(GetProcAddress(module, "PhysicsRT_GetStateApi"));
     const PhysicsRTStateApi *api = query ? query(1) : NULL;
+    auto snapshots = reinterpret_cast<PhysicsRTGetSnapshotApi>(GetProcAddress(module, "PhysicsRT_GetSnapshotApi"));
     const bool diagnostics = argv[2][0] == '1';
     const unsigned char *image = reinterpret_cast<const unsigned char *>(module);
     const IMAGE_DOS_HEADER *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(image);
@@ -28,7 +30,8 @@ int main(int argc, char **argv)
     const IMAGE_EXPORT_DIRECTORY *exports = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY *>(image + exportRva);
     const bool ok = count && count() == 2 && info && info(0) && info(1) && !info(-1) && !info(2) &&
                     GetProcAddress(module, "RegisterBehaviorDeclarations") &&
-                    (diagnostics || exports->NumberOfNames == 4) && api && api->size == sizeof(*api) &&
+                    (diagnostics || exports->NumberOfNames == 5) && snapshots && snapshots(1) &&
+                    snapshots(1)->size == sizeof(PhysicsRTSnapshotApi) && api && api->size == sizeof(*api) &&
                     api->version == 1 && !query(0) && !query(2) && api->read_velocity && api->reset_time &&
                     (GetProcAddress(module, "PhysicsRT_ReadCore") != NULL) == diagnostics &&
                     (GetProcAddress(module, "PhysicsRT_DebugForceLayout") != NULL) == diagnostics &&

@@ -87,4 +87,7 @@ void RegisterBehaviorDeclarations(XObjectDeclarationArray *reg)
     RegisterBehavior(reg, FillBehaviorPhysicsResetDecl);
     RegisterBehavior(reg, FillBehaviorGetProfilerValuesDecl);
     RegisterBehavior(reg, FillBehaviorDeleteCollisionSurfacesDecl);
+    RegisterBehavior(reg, FillBehaviorPhysicsSnapshotSaveDecl);
+    RegisterBehavior(reg, FillBehaviorPhysicsSnapshotLoadDecl);
+    RegisterBehavior(reg, FillBehaviorPhysicsSnapshotFreeDecl);
 }

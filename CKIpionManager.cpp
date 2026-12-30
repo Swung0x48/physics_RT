@@ -887,6 +887,10 @@ void CKIpionManager::CreateEnvironment()
 
 void CKIpionManager::DestroyEnvironment(CKBOOL resetBehaviorHandles)
 {
+    m_Snapshots.clear();
+    m_SnapshotHints = {};
+    m_SnapshotGroups = nullptr;
+    m_SnapshotCallbackScope = {};
 #ifdef CK2_ENABLE_RUNTIME_SNAPSHOT
     EndPhysicsTimeline(this);
 #endif

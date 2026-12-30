@@ -28,6 +28,9 @@ CKObjectDeclaration *FillBehaviorPhysicsForceDecl();
 CKObjectDeclaration *FillBehaviorPhysicsHingeDecl();
 CKObjectDeclaration *FillBehaviorPhysicsImpulseDecl();
 CKObjectDeclaration *FillBehaviorPhysicsResetDecl();
+CKObjectDeclaration *FillBehaviorPhysicsSnapshotSaveDecl();
+CKObjectDeclaration *FillBehaviorPhysicsSnapshotLoadDecl();
+CKObjectDeclaration *FillBehaviorPhysicsSnapshotFreeDecl();
 CKObjectDeclaration *FillBehaviorPhysicsWakeUpDecl();
 CKObjectDeclaration *FillBehaviorSetPhysicsGlobalsDecl();
 CKObjectDeclaration *FillBehaviorSetPhysicsSliderDecl();
@@ -453,6 +456,9 @@ static const BehaviorPrototypeCounts PrototypeCounts[] = {
     {FillBehaviorPhysicsContinuousContactDecl, 2, 10, 2, 0, 2},
     {FillBehaviorPhysicsBuoyancyDecl, 1, 1, 12, 0, 1},
     {FillBehaviorPhysicsResetDecl, 1, 1, 0, 0, 0},
+    {FillBehaviorPhysicsSnapshotSaveDecl, 1, 2, 1, 2, 0},
+    {FillBehaviorPhysicsSnapshotLoadDecl, 1, 2, 1, 1, 0},
+    {FillBehaviorPhysicsSnapshotFreeDecl, 1, 1, 1, 0, 0},
     {FillBehaviorGetProfilerValuesDecl, 2, 2, 0, 5, 0},
     {FillBehaviorDeleteCollisionSurfacesDecl, 1, 1, 0, 0, 0}
 };
@@ -929,7 +935,7 @@ int RunPhysicsHostTests(int &total)
                           {"Matrix conversions", MatrixConversions},
                           {"Collision shape scale rounding", CollisionShapeScaleRounding},
                           {"Hinge axis normalization rounding", HingeAxisNormalizationRounding},
-                          {"All 15 building block prototypes", BehaviorPrototypes},
+                          {"All building block prototypes", BehaviorPrototypes},
                           {"Callback mutation and pending reset", CallbackMutation},
                           {"Stop cancels deferred creation", StopCancelsDeferredCreation},
                           {"Object and constraint lifetimes", ObjectAndConstraintLifetimes},

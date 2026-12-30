@@ -15,6 +15,8 @@ public:
     PhysicsCallback(CKIpionManager *pm, CKBehavior *beh, int type)
         : m_IpionManager(pm), m_Type(type), m_BehaviorID(beh ? beh->GetID() : 0) {}
     virtual int Execute() = 0;
+    // Host input helpers can be regenerated independently of the saved queue.
+    virtual bool IsTransient() const { return false; }
     virtual ~PhysicsCallback() {}
 
     CKBehavior *GetBehavior() const;

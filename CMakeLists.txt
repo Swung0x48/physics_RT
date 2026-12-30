@@ -33,6 +33,14 @@ set(PHYSICS_RT_SOURCES
         PhysicsState.cpp
         PhysicsState.h
         PhysicsStateClock.h
+        PhysicsSnapshotSlots.cpp
+        PhysicsSnapshotSlots.h
+        PhysicsSnapshotState.h
+        Snapshot/Access.h
+        Snapshot/Internal.h
+        Snapshot/Common.cpp
+        Snapshot/Capture.cpp
+        Snapshot/Restore.cpp
         Convert.h
         PhysicsSDK.h
         ${PHYSICS_RT_BEHAVIOR_SOURCES}

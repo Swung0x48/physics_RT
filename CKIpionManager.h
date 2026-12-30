@@ -30,6 +30,11 @@
 
 #include "PhysicsCallback.h"
 #include "PhysicsContact.h"
+#include "PhysicsSnapshotSlots.h"
+#include "PhysicsSnapshotState.h"
+
+#include <map>
+#include <vector>
 
 #define TERRATOOLS_GUID CKGUID(0x56495254, 0x4f4f4c53)
 #define TT_PHYSICS_MANAGER_GUID CKGUID(0x6BED328B, 0x141F5148)
@@ -175,6 +180,22 @@ public:
     void CreateEnvironment();
     void DestroyEnvironment(CKBOOL resetBehaviorHandles = TRUE);
 
+    // Frame boundary only. Hosts with their own history use these buffers
+    // directly. Check never applies. A failed rebuild may leave the world unusable.
+    bool CaptureSnapshot(std::vector<uint8_t> &out, std::string &error, physics_rt::SnapshotReport *report = nullptr);
+    bool CheckSnapshot(const uint8_t *data, size_t size, std::string &error) const;
+    bool RestoreSnapshot(const uint8_t *data, size_t size, uint32_t flags, std::string &error,
+                         physics_rt::SnapshotReport *report = nullptr, const physics_rt::SnapshotRemap *remap = nullptr);
+    void SetSnapshotControllerAlias(physics_rt::ControllerAlias alias) { m_SnapshotControllerAlias = std::move(alias); }
+
+    // Slot numbers are local to the current physics environment.
+    int SaveSnapshot(int slot, char *reason, int capacity);
+    int CheckSnapshot(int slot, char *reason, int capacity) const;
+    int LoadSnapshot(int slot, char *reason, int capacity);
+    void FreeSnapshot(int slot);
+    int TakeSnapshot(int slot, unsigned char *data, int bytes, char *reason, int capacity) const;
+    int PutSnapshot(int slot, const unsigned char *data, int bytes, char *reason, int capacity);
+
     void Simulate(float deltaTime);
 
     void ResetSimulationClock();
@@ -275,7 +296,18 @@ public:
     struct PhysicsTimeline *m_Timeline = nullptr;
 #endif
 
+    unsigned int m_BallPieceSeed = 1;
+    physics_rt::SnapshotHints m_SnapshotHints;
+    physics_rt::ControllerAlias m_SnapshotControllerAlias;
+    // An empty selector compares all persistent callbacks.
+    std::function<bool(CKBehavior *block, bool live)> m_SnapshotCallbackScope;
+    // Borrowed from the active collision filter until it detaches or the world ends.
+    physics_rt::CollisionGroups *m_SnapshotGroups = nullptr;
+    bool m_RestoringSnapshot = false;
+
 private:
+    std::map<int, std::vector<unsigned char>> m_Snapshots;
+    bool SnapshotReady(char *reason, int capacity) const;
     CKBOOL m_TimeUnprofiledLookups = TRUE;
     PhysicsConvexCache *m_ConvexCache = nullptr;
     PhysicsHullProvider *m_HullStore = nullptr;
