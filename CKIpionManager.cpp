@@ -1095,6 +1095,30 @@ void CKIpionManager::AddCollisionSurface(const char *name, IVP_SurfaceManager *c
     }
 }
 
+CKBOOL CKIpionManager::RemoveCollisionSurface(const char *name)
+{
+    if (!name || !m_CollisionSurfaces)
+        return FALSE;
+
+    IVP_SurfaceManager *surman = (IVP_SurfaceManager *)m_CollisionSurfaces->find(name);
+    if (!surman)
+        return FALSE;
+
+    m_CollisionSurfaces->remove(name);
+
+    for (int i = m_CollisionSurfaceOwners.len() - 1; i >= 0; --i)
+    {
+        PhysicsCollisionSurface *surface = m_CollisionSurfaceOwners.element_at(i);
+        if (surface && surface->m_SurfaceManager == surman)
+        {
+            m_CollisionSurfaceOwners.remove_at(i);
+            DeleteCollisionSurfaceOwner(surface);
+        }
+    }
+
+    return TRUE;
+}
+
 void CKIpionManager::DeleteCollisionSurfaces()
 {
     for (int i = m_CollisionSurfaceOwners.len() - 1; i >= 0; --i)

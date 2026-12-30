@@ -229,6 +229,8 @@ public:
     void AddCollisionSurface(const char *name, IVP_SurfaceManager *collisionSurface,
                              IVP_Compact_Surface *compactSurface);
 
+    // Remove one named surface and release its owned geometry.
+    CKBOOL RemoveCollisionSurface(const char *name);
     void DeleteCollisionSurfaces();
     void DeletePrivateCollisionSurface(CK_ID owner);
     void DeletePrivateCollisionSurfaces();

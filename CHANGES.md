@@ -9,8 +9,9 @@
 | Lookup timing | Hosts can skip clock reads outside profiling. Only timing fields stop updating. Counts, logging and lookup results stay the same. | We closed [#6](https://github.com/doyaGu/physics_RT/pull/6) on 2026-12-30 because it adds a switch. |
 | Convex cache | An optional cache lets a manager precompute and reuse identical hulls across names. Each surface gets its own copy with the same geometry. | We closed [#7](https://github.com/doyaGu/physics_RT/pull/7) on 2026-12-30 because it adds an API for faster loading. |
 | Solver snapshots | Manager calls and `PhysicsRT_GetSnapshotApi` save, check and restore solver state between frames. Rollback can resume with the same contacts, event order and random state. | New functionality absent from the original game. |
-| IVP dependency | We pin `Swung0x48/source-physics` at `1c08019` for snapshot access and cached hull precision. Its triangle normal fix can change contact timing. | This build needs the downstream snapshot accessor. |
+| IVP dependency | We pin `Swung0x48/source-physics` at `10ec3d2` for snapshot access, contact order checks and cached hull precision. Its triangle normal fix can change contact timing. | This build needs the downstream snapshot accessor. |
 | Snapshot blocks | Save, Load and Free Physics Snapshot expose slots to scripts. Loading rewinds physics while the script continues from the call. | These three blocks did not exist in the original game. |
+| Named surfaces | A host restoring a world can release a single named collision surface and its owned geometry without clearing the rest. | Downstream snapshot support. |
 
 ## Upstream changes missing here
 
