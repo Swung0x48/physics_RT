@@ -26,8 +26,14 @@ bool matches(const Surface& stored, const IVP_Compact_Surface* shape) {
 
 struct Muted {
     CKIpionManager& manager;
-    explicit Muted(CKIpionManager& m) : manager(m) { manager.m_RestoringSnapshot = true; }
-    ~Muted() { manager.m_RestoringSnapshot = false; }
+    Muted(CKIpionManager& m, const std::vector<CK_ID>& handles) : manager(m) {
+        manager.m_RestoringSnapshot = true;
+        manager.m_HandleBehaviors = &handles;
+    }
+    ~Muted() {
+        manager.m_RestoringSnapshot = false;
+        manager.m_HandleBehaviors = nullptr;
+    }
 };
 
 class BytesReader final : public CKSnapshotReader {
@@ -330,7 +336,16 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
         s.decoded = true;
     }
 
-    Muted mute(m);
+    if (const auto version = in.GetBehaviorVersion(); !version || handles_version_ != version) {
+        handles_.clear();
+        const int count = ck.GetObjectsCountByClassID(CKCID_BEHAVIOR);
+        const CK_ID* ids = ck.GetObjectsListByClassID(CKCID_BEHAVIOR);
+        for (int i = 0; i < count; ++i)
+            if (auto* b = static_cast<CKBehavior*>(ck.GetObject(ids[i]));
+                b && CKIpionManager::IsPhysicsHandleBehavior(b->GetPrototypeGuid())) handles_.push_back(ids[i]);
+        handles_version_ = version;
+    }
+    Muted mute(m, handles_);
     auto rebuild = [&] {
         for (CK_ID key : remove) {
             auto it = m.m_PhysicsObjects.Find(key);

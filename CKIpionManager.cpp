@@ -423,8 +423,15 @@ void CKIpionManager::ResetPhysicsBehaviorHandles(CK3dEntity *entity, CKBOOL dele
     if (!m_Context)
         return;
 
-    CK_ID *ids = m_Context->GetObjectsListByClassID(CKCID_BEHAVIOR);
-    const int count = m_Context->GetObjectsCountByClassID(CKCID_BEHAVIOR);
+    const CK_ID *ids = m_Context->GetObjectsListByClassID(CKCID_BEHAVIOR);
+    int count = m_Context->GetObjectsCountByClassID(CKCID_BEHAVIOR);
+#if PHYSICS_WORLD_SNAPSHOTS
+    if (m_HandleBehaviors)
+    {
+        ids = m_HandleBehaviors->data();
+        count = (int)m_HandleBehaviors->size();
+    }
+#endif
 
     for (int i = 0; i < count; ++i)
     {

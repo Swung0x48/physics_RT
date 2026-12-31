@@ -334,6 +334,8 @@ public:
     // Borrowed from the active collision filter until it detaches or the world ends.
     physics_rt::CollisionGroups *m_SnapshotGroups = nullptr;
     bool m_RestoringSnapshot = false;
+    // During a restore: every IsPhysicsHandleBehavior of the world, so that a body that goes need not look for them.
+    const std::vector<CK_ID> *m_HandleBehaviors = nullptr;
     class PhysicsWorldState* m_WorldState = nullptr;
 
 private:

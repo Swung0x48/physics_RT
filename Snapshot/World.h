@@ -125,6 +125,8 @@ private:
     // The last section read. A search puts the same one back again and again, and Load follows Check.
     std::unique_ptr<physics_rt::Section> section_;
     std::vector<uint8_t> incoming_;
+    std::vector<CK_ID> handles_;       // the blocks that can hold on to a body ...
+    CKQWORD handles_version_ = 0;      // ... as of this GetBehaviorVersion
     mutable std::string error_;
 
     void compare_surfaces() const;
