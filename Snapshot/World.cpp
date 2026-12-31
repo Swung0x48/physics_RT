@@ -30,7 +30,56 @@ struct Muted {
     ~Muted() { manager.m_RestoringSnapshot = false; }
 };
 
+class BytesReader final : public CKSnapshotReader {
+public:
+    explicit BytesReader(const std::vector<uint8_t>& bytes) : at_(bytes.data()), left_(bytes.size()) {}
+    CKDWORD Remaining() const override { return CKDWORD(left_); }
+    CKBOOL Read(void* data, CKDWORD n) override {
+        if (n > left_) return FALSE;
+        if (n) std::memcpy(data, at_, n);
+        at_ += n;
+        left_ -= n;
+        return TRUE;
+    }
+    const uint8_t* Skip(size_t n) {
+        const uint8_t* from = n <= left_ ? at_ : nullptr;
+        if (from) at_ += n, left_ -= n;
+        return from;
+    }
+
+private:
+    const uint8_t* at_;
+    size_t left_;
+};
+
 } // namespace
+
+// The bytes of a section and what they say, whatever the world is like.
+struct physics_rt::Section {
+    std::vector<uint8_t> bytes;
+    bool present = false;
+    const uint8_t* solver = nullptr;   // in `bytes`
+    uint32_t solver_bytes = 0;
+    uint64_t environment = 0, serial = 0;
+    double gravity[3] = {};
+    float factor = 0;
+    std::map<CK_ID, Recipe> bodies;
+    std::vector<std::string> names;    // of the bodies, in their order
+    std::vector<uint32_t> versions;
+    std::shared_ptr<const Controllers> controllers;
+    savestate::world_record world;     // the solver's bytes, from the first Load on
+    bool decoded = false, checked = false;
+};
+
+PhysicsWorldState::PhysicsWorldState(CKIpionManager& manager) : manager_(manager) {}
+PhysicsWorldState::~PhysicsWorldState() = default;
+
+bool physics_rt::Recipe::same_body(const Recipe& o) const {
+    return life == o.life && radius == o.radius && mass == o.mass && linear == o.linear && angular == o.angular &&
+           fixed == o.fixed && frozen == o.frozen && collision == o.collision && automatic == o.automatic &&
+           center == o.center && centers.size() == o.centers.size() && radii == o.radii && surface == o.surface &&
+           std::equal(centers.begin(), centers.end(), o.centers.begin());
+}
 
 bool physics_rt::Recipe::transfer(Stream stream) {
     return stream.fields(life, matrix, radius, mass, linear, angular, friction, elasticity,
@@ -46,6 +95,7 @@ void PhysicsWorldState::Clear() {
     surfaces_.clear();
     pool_.clear();
     compared_ = false;
+    section_.reset();
 }
 
 void PhysicsWorldState::Created(const CKIpionManager::PhysicsCreateParams& p) {
@@ -181,49 +231,72 @@ CKSTRING PhysicsWorldState::Load(CKSnapshotReader& in) {
     return read(in, true);
 }
 
+// Null when section_ is what `in` holds.
+CKSTRING PhysicsWorldState::parse(CKSnapshotReader& in) {
+    incoming_.resize(in.Remaining());
+    if (!in.Read(incoming_.data(), CKDWORD(incoming_.size()))) return "short physics section";
+    if (section_ && section_->bytes == incoming_) return nullptr;
+    section_.reset();
+    auto now = std::make_unique<Section>();
+    auto& s = *now;
+    s.bytes.swap(incoming_);
+    BytesReader bytes(s.bytes);
+    Stream io{nullptr, &bytes};
+    if (!io.field(s.present)) return "short physics section";
+    if (s.present) {
+        uint32_t count;
+        if (!io.field(s.solver_bytes) || !(s.solver = bytes.Skip(s.solver_bytes)) ||
+            !io.fields(s.environment, s.gravity, s.factor, s.serial, count)) return "short physics section";
+        for (uint32_t i = 0; i < count; ++i) {
+            CK_ID id;
+            std::string name;
+            if (!io.field(id) || !io.text(name)) return "invalid body recipe";
+            auto& body = s.bodies[id];
+            if (!body.transfer(io) || body.centers.size() != body.radii.size()) return "invalid body recipe";
+            s.names.push_back(std::move(name));
+        }
+        if (s.names.size() != s.bodies.size()) return "invalid body recipe";
+        if (!io.array(s.versions)) return "surface index";
+        if (!(s.controllers = read_controllers(io, error_))) return error_.c_str();
+    }
+    if (bytes.Remaining()) return "physics section is too long";
+    section_ = std::move(now);
+    return nullptr;
+}
+
 CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
+    if (auto* why = parse(in)) return why;
+    auto& s = *section_;
     auto& m = manager_;
     auto* env = m.GetEnvironment();
     auto& ck = *m.m_Context;
-    Stream io{nullptr, &in};
-    bool present;
-    if (!io.field(present) || present != (env != nullptr)) return "physics environment changed";
+    if (s.present != (env != nullptr)) return "physics environment changed";
     if (!env) return nullptr;
     if (m.m_CallbackProcessingDepth || m.m_ResetRequested) return "physics is busy";
     if (m.m_PostSimulateCallbacks && m.m_PostSimulateCallbacks->m_HasCallbacks)
         return "post-simulation work is pending";
-    std::vector<uint8_t> blob;
-    double g[3];
-    float factor;
-    uint64_t serial, environment;
-    uint32_t count;
-    if (!io.array(blob) || !io.fields(environment, g, factor, serial, count)) return "short physics section";
-    if (environment != environment_) return "physics environment replaced";
-    std::map<CK_ID, Recipe> target;
+    if (s.environment != environment_) return "physics environment replaced";
+    auto& target = s.bodies;
+    const auto kept = [&](CK_ID id, const Recipe& saved) {
+        auto now = live_.find(id);
+        return now != live_.end() && now->second.same_body(saved);
+    };
     std::set<CK_ID> remove;
     std::vector<CK_ID> create_ids;
-    for (uint32_t i = 0; i < count; ++i) {
-        CK_ID id;
-        if (!io.field(id) || !CKIsChildClassOf(ck.GetObject(id), CKCID_3DENTITY)) return "missing physics entity";
-        auto& r = target[id];
-        std::string name;
-        if (!io.text(name) || !r.transfer(io) || r.centers.size() != r.radii.size()) return "invalid body recipe";
-        auto* current = ck.GetObject(id)->GetName();
-        if (!current || name != current) return "physics entity renamed";
-        auto now = live_.find(id);
-        if (now == live_.end() || now->second.life != r.life ||
-            m.m_PhysicsObjects.Find(id) == m.m_PhysicsObjects.End()) create_ids.push_back(id);
+    auto name = s.names.begin();
+    for (auto& [id, recipe] : target) {
+        auto* entity = ck.GetObject(id);
+        if (!CKIsChildClassOf(entity, CKCID_3DENTITY)) return "missing physics entity";
+        auto* current = entity->GetName();
+        if (!current || *name++ != current) return "physics entity renamed";
+        if (m.m_PhysicsObjects.Find(id) == m.m_PhysicsObjects.End() || !kept(id, recipe)) create_ids.push_back(id);
     }
     for (auto i = m.m_PhysicsObjects.Begin(); i != m.m_PhysicsObjects.End(); ++i) {
-        auto id = i.GetKey();
-        auto saved = target.find(id);
-        auto now = live_.find(id);
-        if (saved == target.end() || now == live_.end() || now->second.life != saved->second.life)
-            remove.insert(id);
+        auto saved = target.find(i.GetKey());
+        if (saved == target.end() || (!create_ids.empty() && !kept(i.GetKey(), saved->second))) remove.insert(i.GetKey());
     }
 
-    std::vector<uint32_t> versions;
-    if (!io.array(versions)) return "surface index";
+    const auto& versions = s.versions;
     std::map<std::string, const Surface*> required;
     std::vector<std::string> drop;
     const bool same = versions == live_surfaces();  // by name, one number per version
@@ -250,7 +323,12 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
     // The private solver bytes came from CaptureSnapshot. Check the proposed
     // body directory above, then let RestoreSnapshot decode the solver once
     // after rebuilding the bodies, controllers and gravity it expects.
-    if (!apply) return check_controllers(m, io, target, error_) ? nullptr : error_.c_str();
+    if (!apply) return check_controllers(m, *s.controllers, target, error_) ? nullptr : error_.c_str();
+    if (!s.decoded) {
+        savestate::reader solver(s.solver, s.solver_bytes);
+        if (!savestate::read_world(solver, s.world, error_)) return error_.c_str();
+        s.decoded = true;
+    }
 
     Muted mute(m);
     auto rebuild = [&] {
@@ -271,20 +349,29 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
             return order ? order < 0 : a < b;
         });
         for (CK_ID key : create_ids)
-            if (!create(key, target.at(key))) return false;
+            if (auto recipe = target.at(key); !create(key, recipe)) return false;
         return true;
     };
-    if (!load_controllers(m, io, remove, rebuild, error_)) return error_.c_str();
-    m.m_PhysicsTimeFactor = factor;
-    m.m_PhysicsDeltaTime = m.m_DeltaTime * factor;
+    if (!load_controllers(m, *s.controllers, remove, rebuild, error_)) return error_.c_str();
+    m.m_PhysicsTimeFactor = s.factor;
+    m.m_PhysicsDeltaTime = m.m_DeltaTime * s.factor;
     auto* gravity = env->get_gravity();
+    const auto& g = s.gravity;
     if (g[0] != gravity->k[0] || g[1] != gravity->k[1] || g[2] != gravity->k[2]) {
         IVP_U_Point point(g[0], g[1], g[2]);
         env->set_gravity(&point);
     }
-    if (!m.RestoreSnapshot(blob.data(), blob.size(), SnapshotStrict, error_)) return error_.c_str();
-    live_ = std::move(target);
-    generation_ = serial;
+    if (!savestate::restore_world(&m, s.world, SnapshotStrict, error_, nullptr, nullptr, s.checked))
+        return error_.c_str();
+    s.checked = true;
+    if (live_.size() != target.size() || !remove.empty() || !create_ids.empty()) {
+        live_ = target;
+    } else {
+        // The same bodies: only the places they were made at can differ, and what Save asks the body for.
+        auto saved = target.begin();
+        for (auto& [id, body] : live_) body.matrix = (saved++)->second.matrix;
+    }
+    generation_ = s.serial;
     return nullptr;
 }
 #endif

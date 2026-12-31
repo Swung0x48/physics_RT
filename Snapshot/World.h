@@ -6,6 +6,7 @@
 #include <reck2/CKSnapshotManager.h>
 #include "Joint.h"
 
+#include <memory>
 #include <optional>
 #include <set>
 #include <vector>
@@ -57,6 +58,8 @@ struct Recipe {
     VxVector center;
     std::string surface, group;
     bool transfer(Stream stream);
+    // Whether a body made from the other one would be the same but for its place, which the solver's state has.
+    bool same_body(const Recipe& other) const;
 };
 
 struct Surface {
@@ -79,18 +82,21 @@ struct ControllerBlocks {
 };
 
 struct Controllers;
+struct Section;
 bool owns_controller(CKParameter* p);
 bool capture_controllers(CKIpionManager& manager, Stream stream, ControllerBlocks& blocks, std::string& error);
-bool check_controllers(CKIpionManager& manager, Stream stream, const std::map<CK_ID, Recipe>& bodies,
+std::shared_ptr<const Controllers> read_controllers(Stream stream, std::string& error);
+bool check_controllers(CKIpionManager& manager, const Controllers& state, const std::map<CK_ID, Recipe>& bodies,
                        std::string& error);
-bool load_controllers(CKIpionManager& manager, Stream stream, const std::set<CK_ID>& removed,
+bool load_controllers(CKIpionManager& manager, const Controllers& state, const std::set<CK_ID>& removed,
                       const std::function<bool()>& bodies, std::string& error);
 
 } // namespace physics_rt
 
 class PhysicsWorldState final : public CKSnapshotSupport {
 public:
-    explicit PhysicsWorldState(CKIpionManager& manager) : manager_(manager) {}
+    explicit PhysicsWorldState(CKIpionManager& manager);
+    ~PhysicsWorldState();
     void Created(const CKIpionManager::PhysicsCreateParams& p);
     void Removed(CK_ID id) { live_.erase(id); }
     // Every call that puts a surface under a name or takes one away says so.
@@ -116,10 +122,14 @@ private:
     mutable bool compared_ = false;  // whether `live` of all of them is right
     mutable std::vector<physics_rt::Surface> pool_;
     mutable physics_rt::ControllerBlocks blocks_;
+    // The last section read. A search puts the same one back again and again, and Load follows Check.
+    std::unique_ptr<physics_rt::Section> section_;
+    std::vector<uint8_t> incoming_;
     mutable std::string error_;
 
     void compare_surfaces() const;
     std::vector<uint32_t> live_surfaces() const;
+    CKSTRING parse(CKSnapshotReader& in);
     CKSTRING read(CKSnapshotReader& in, bool apply);
     bool create(CK_ID id, physics_rt::Recipe& recipe);
 };

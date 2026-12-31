@@ -130,10 +130,13 @@ bool capture_controllers(CKIpionManager& m, Stream io, ControllerBlocks& blocks,
     return state.transfer(io, error);
 }
 
-bool check_controllers(CKIpionManager& m, Stream io, const std::map<CK_ID, Recipe>& bodies,
+std::shared_ptr<const Controllers> read_controllers(Stream io, std::string& error) {
+    auto state = std::make_shared<Controllers>();
+    return state->transfer(io, error) ? state : nullptr;
+}
+
+bool check_controllers(CKIpionManager& m, const Controllers& state, const std::map<CK_ID, Recipe>& bodies,
                        std::string& error) {
-    Controllers state;
-    if (!state.transfer(io, error)) return false;
     error = "controller owner or body is missing";
     for (auto& l : state.listeners)
         if (!block(m, l.id) || (l.data.exists && !bodies.count(l.data.body))) return false;
@@ -152,10 +155,8 @@ bool check_controllers(CKIpionManager& m, Stream io, const std::map<CK_ID, Recip
     return true;
 }
 
-bool load_controllers(CKIpionManager& m, Stream io, const std::set<CK_ID>& removed,
+bool load_controllers(CKIpionManager& m, const Controllers& state, const std::set<CK_ID>& removed,
                       const std::function<bool()>& bodies, std::string& error) {
-    Controllers state;
-    if (!state.transfer(io, error)) return false;
     error = "could not detach physics controllers";
     auto* q = m.m_PreSimulateCallbacks;
     if (q) q->Clear();

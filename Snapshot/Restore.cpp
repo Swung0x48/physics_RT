@@ -126,10 +126,10 @@ namespace physics_rt::savestate {
         class restorer {
         public:
             restorer(CKIpionManager* physics, const world_record& world, uint32_t flags, std::string& error,
-                     SnapshotReport* report, const SnapshotRemap* travel = nullptr)
+                     SnapshotReport* report, const SnapshotRemap* travel = nullptr, bool checked = false)
                 : physics_(physics), world_(world), error_(error), report_(report),
                   strict_((flags & SnapshotStrict) != 0u), keep_unknown_((flags & SnapshotKeepUnknown) != 0u),
-                  travel_(travel) {}
+                  travel_(travel), checked_(checked) {}
 
             bool preflight();
             bool gravity_matches() const;
@@ -151,6 +151,7 @@ namespace physics_rt::savestate {
             // An explicit object mapping is null for
             // the ordinary, in-process restore.
             const SnapshotRemap* travel_;
+            const bool checked_;   // validate() passed for this record before
             uint32_t excluded_ = 0, renamed_ = 0;
 
             // ---- progress and diagnostics ----
@@ -1884,7 +1885,7 @@ namespace physics_rt::savestate {
                 return fail("the environment lacks a manager");
             if (env_->collision_delegator_roots.len() < 1 && !world_.collisions.empty())
                 return fail("the environment has no root collision delegator");
-            if (!validate() || !map_objects() || !plan() || !check_callbacks()) return false;
+            if ((!checked_ && !validate()) || !map_objects() || !plan() || !check_callbacks()) return false;
             if (strict_ && !gravity_matches()) return fail("the environment's gravity differs from the savestate's");
             return true;
         }
@@ -1993,6 +1994,13 @@ namespace physics_rt::savestate {
         }
     }
 
+    bool restore_world(CKIpionManager* physics, const world_record& world, uint32_t flags, std::string& error,
+                       SnapshotReport* report, const SnapshotRemap* remap, bool checked) {
+        restorer plan(physics, world, flags, error, report, remap, checked);
+        const bool ok = plan.run();
+        plan.fill_report();
+        return ok;
+    }
 }
 
 bool CKIpionManager::RestoreSnapshot(const uint8_t* data, size_t size, uint32_t flags, std::string& error,
@@ -2006,10 +2014,7 @@ bool CKIpionManager::RestoreSnapshot(const uint8_t* data, size_t size, uint32_t 
     physics_rt::savestate::reader reader(data, size);
     physics_rt::savestate::world_record world;
     if (!physics_rt::savestate::read_world(reader, world, error)) return false;
-    physics_rt::savestate::restorer plan(this, world, flags, error, report, remap);
-    const bool ok = plan.run();
-    plan.fill_report();
-    return ok;
+    return physics_rt::savestate::restore_world(this, world, flags, error, report, remap, false);
 }
 
 bool CKIpionManager::CheckSnapshot(const uint8_t* data, size_t size, std::string& error) const {

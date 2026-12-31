@@ -439,6 +439,11 @@ namespace physics_rt::savestate {
     // Capture.cpp
     bool capture_world(CKIpionManager* physics, world_record& out, std::string& error, SnapshotReport* report);
 
+    // Restore.cpp
+    // `checked`: the record was found right against itself before.
+    bool restore_world(CKIpionManager* physics, const world_record& world, uint32_t flags, std::string& error,
+                       SnapshotReport* report, const SnapshotRemap* remap, bool checked);
+
     // Append a capped warning.
     void warn(SnapshotReport* report, const std::string& line);
 }
