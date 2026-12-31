@@ -63,13 +63,13 @@ bool owns_controller(CKParameter* p) {
 bool capture_controllers(CKIpionManager& m, Stream io, ControllerBlocks& blocks, std::string& error) {
     Controllers state;
     auto& ck = *m.m_Context;
-    if (const auto scripts = io.writer->GetScriptVersion(); blocks.scripts != scripts) {
+    if (const auto version = io.writer->GetBehaviorVersion(); blocks.version != version) {
         blocks.list.clear();
         int count = ck.GetObjectsCountByClassID(CKCID_BEHAVIOR);
         auto* ids = ck.GetObjectsListByClassID(CKCID_BEHAVIOR);
         for (int i = 0; i < count; ++i)
             if (const auto k = kind(block(m, ids[i])); k != Kind::other) blocks.list.emplace_back(ids[i], k);
-        blocks.scripts = scripts;
+        blocks.version = version;
     }
     for (const auto& [key, k] : blocks.list) {
         auto* b = block(m, key);

@@ -71,10 +71,10 @@ struct SurfaceVersions {
     std::optional<uint32_t> live;
 };
 
-// The blocks that hold a controller. The scripts alone say which they are.
+// The blocks that hold a controller. The behaviors alone say which they are.
 enum class Kind { other, listener, contact, force, spring, joint };
 struct ControllerBlocks {
-    CKQWORD scripts = 0;  // CKSnapshotWriter::GetScriptVersion of the search, which is never zero
+    CKQWORD version = 0;  // CKSnapshotWriter::GetBehaviorVersion of the search, which is never zero
     std::vector<std::pair<CK_ID, Kind>> list;
 };
 
