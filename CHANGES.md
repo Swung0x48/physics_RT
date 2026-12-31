@@ -4,7 +4,7 @@
 
 | Change | Use and effect on game results | Upstream status |
 | --- | --- | --- |
-| World snapshots | Provide body and controller records with the solver image. Capture cached geometry by name, label force controllers on request and share the behavior state definitions with callers. Bodies may share a name. The entity ID tells them apart. | Local integration. |
+| World snapshots | Provide body and controller records with the solver image. Capture cached geometry by name, label force controllers on request and share the behavior state definitions with callers. Bodies may share a name. The entity ID tells them apart. Compare named surfaces only after one was added or removed, and list the controller blocks once per edit of the scripts. | Local integration. |
 | Hull provider | If a surface name is new, a host can reuse a compiled hull. Matching data preserves geometry and the precision change of a fresh build. The vertex copy works with the original SDK. | [#4](https://github.com/doyaGu/physics_RT/pull/4) merged, then removed on 2026-12-29. |
 | Physicalize | Read only the first integer of an old vector when counting concave meshes. This prevents an overwrite while keeping the game's count. | [#5](https://github.com/doyaGu/physics_RT/pull/5) is under review upstream. |
 | Lookup timing | Hosts can skip clock reads outside profiling. Only timing fields stop updating. Counts, logging and lookup results stay the same. | We closed [#6](https://github.com/doyaGu/physics_RT/pull/6) on 2026-12-30 because it adds a switch. |

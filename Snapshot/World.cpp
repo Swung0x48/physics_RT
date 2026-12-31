@@ -45,6 +45,7 @@ void PhysicsWorldState::Clear() {
     live_.clear();
     surfaces_.clear();
     pool_.clear();
+    compared_ = false;
 }
 
 void PhysicsWorldState::Created(const CKIpionManager::PhysicsCreateParams& p) {
@@ -93,6 +94,36 @@ bool PhysicsWorldState::create(CK_ID id, Recipe& r) {
     return true;
 }
 
+// A compact surface never changes once it has a name, so its bytes are compared
+// only after a surface was added or removed.
+void PhysicsWorldState::compare_surfaces() const {
+    if (compared_) return;
+    for (auto& [name, versions] : surfaces_) {
+        versions.live.reset();
+        auto* surface = manager_.GetCollisionSurface(name.c_str());
+        if (!surface) continue;
+        const auto* shape = compact(manager_, surface);
+        auto same = std::find_if(versions.all.begin(), versions.all.end(), [&](uint32_t i) { return matches(pool_[i], shape); });
+        if (same == versions.all.end()) {
+            const auto* data = reinterpret_cast<const uint8_t*>(shape);
+            Surface copy{name, {}};
+            if (data) copy.bytes.assign(data, data + shape->get_size());
+            same = versions.all.insert(same, uint32_t(pool_.size()));
+            pool_.push_back(std::move(copy));
+        }
+        versions.live = *same;
+    }
+    compared_ = true;
+}
+
+std::vector<uint32_t> PhysicsWorldState::live_surfaces() const {
+    compare_surfaces();
+    std::vector<uint32_t> list;
+    for (auto& [name, versions] : surfaces_)
+        if (versions.live) list.push_back(*versions.live);
+    return list;
+}
+
 CKSTRING PhysicsWorldState::Save(CKSnapshotWriter& out) const {
     auto& m = manager_;
     auto* env = m.GetEnvironment();
@@ -137,24 +168,9 @@ CKSTRING PhysicsWorldState::Save(CKSnapshotWriter& out) const {
     }
     if (count) return "body without a creation record";
 
-    std::vector<uint32_t> versions;
-    for (auto& [name, ids] : surfaces_) {
-        auto* surface = m.GetCollisionSurface(name.c_str());
-        if (!surface) continue;
-        const auto* shape = compact(m, surface);
-        auto same = std::find_if(ids.begin(), ids.end(), [&](uint32_t i) { return matches(pool_[i], shape); });
-        if (same != ids.end()) versions.push_back(*same);
-        else {
-            const auto* data = reinterpret_cast<const uint8_t*>(shape);
-            Surface copy{name, {}};
-            if (data) copy.bytes.assign(data, data + shape->get_size());
-            ids.push_back(uint32_t(pool_.size()));
-            versions.push_back(ids.back());
-            pool_.push_back(std::move(copy));
-        }
-    }
+    auto versions = live_surfaces();
     if (!io.array(versions)) return "surface index";
-    return capture_controllers(m, io, error_) ? nullptr : error_.c_str();
+    return capture_controllers(m, io, blocks_, error_) ? nullptr : error_.c_str();
 }
 
 CKSTRING PhysicsWorldState::Check(CKSnapshotReader& in) const {
@@ -209,16 +225,17 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
     std::vector<uint32_t> versions;
     if (!io.array(versions)) return "surface index";
     std::map<std::string, const Surface*> required;
-    for (auto index : versions) {
+    std::vector<std::string> drop;
+    const bool same = versions == live_surfaces();  // by name, one number per version
+    if (!same) for (auto index : versions) {
         if (index >= pool_.size()) return "surface history expired";
         required.emplace(pool_[index].name, &pool_[index]);
     }
-    std::vector<std::string> drop;
-    for (auto& [name, ids] : surfaces_) {
+    if (!same) for (auto& [name, history] : surfaces_) {
+        if (!history.live) continue;
         auto* live = m.GetCollisionSurface(name.c_str());
-        if (!live) continue;
         auto saved = required.find(name);
-        if (saved != required.end() && matches(*saved->second, compact(m, live))) {
+        if (saved != required.end() && saved->second == &pool_[*history.live]) {
             required.erase(saved);
             continue;
         }

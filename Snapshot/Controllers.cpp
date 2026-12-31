@@ -8,8 +8,6 @@
 namespace physics_rt {
 namespace {
 
-enum class Kind { other, listener, contact, force, spring, joint };
-
 Kind kind(CKBehavior* b) {
     if (!b || !b->IsUsingFunction()) return Kind::other;
     auto id = b->GetPrototypeGuid();
@@ -62,15 +60,20 @@ bool owns_controller(CKParameter* p) {
     return k != Kind::other && b->GetLocalParameter(k == Kind::contact ? 1 : 0) == p;
 }
 
-bool capture_controllers(CKIpionManager& m, Stream io, std::string& error) {
+bool capture_controllers(CKIpionManager& m, Stream io, ControllerBlocks& blocks, std::string& error) {
     Controllers state;
     auto& ck = *m.m_Context;
-    int count = ck.GetObjectsCountByClassID(CKCID_BEHAVIOR);
-    auto* ids = ck.GetObjectsListByClassID(CKCID_BEHAVIOR);
-    for (int i = 0; i < count; ++i) {
-        CK_ID key = ids[i];
+    if (const auto scripts = io.writer->GetScriptVersion(); blocks.scripts != scripts) {
+        blocks.list.clear();
+        int count = ck.GetObjectsCountByClassID(CKCID_BEHAVIOR);
+        auto* ids = ck.GetObjectsListByClassID(CKCID_BEHAVIOR);
+        for (int i = 0; i < count; ++i)
+            if (const auto k = kind(block(m, ids[i])); k != Kind::other) blocks.list.emplace_back(ids[i], k);
+        blocks.scripts = scripts;
+    }
+    for (const auto& [key, k] : blocks.list) {
         auto* b = block(m, key);
-        switch (kind(b)) {
+        switch (k) {
         case Kind::listener:
             state.listeners.push_back({key, {}});
             GetPhysicsCollisionListener(b, &state.listeners.back().data);

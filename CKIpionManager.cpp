@@ -1144,6 +1144,9 @@ CKBOOL CKIpionManager::RemoveCollisionSurface(const char *name)
         return FALSE;
 
     m_CollisionSurfaces->remove(name);
+#if PHYSICS_WORLD_SNAPSHOTS
+    if (m_WorldState) m_WorldState->RemovedSurfaces();
+#endif
 
     for (int i = m_CollisionSurfaceOwners.len() - 1; i >= 0; --i)
     {
@@ -1160,6 +1163,9 @@ CKBOOL CKIpionManager::RemoveCollisionSurface(const char *name)
 
 void CKIpionManager::DeleteCollisionSurfaces()
 {
+#if PHYSICS_WORLD_SNAPSHOTS
+    if (m_WorldState) m_WorldState->RemovedSurfaces();
+#endif
     for (int i = m_CollisionSurfaceOwners.len() - 1; i >= 0; --i)
     {
         PhysicsCollisionSurface *surface = m_CollisionSurfaceOwners.element_at(i);
