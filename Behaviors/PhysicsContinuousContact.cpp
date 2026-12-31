@@ -425,6 +425,9 @@ bool SetPhysicsContact(CKBehavior *beh, const PhysicsContactState *in)
     }
     if (data && (!in->exists || !po || po->m_ContactData != data || data->m_GroupOutputCount != in->groupOutputCount))
     {
+        // Data that goes activates "contact off" of its active groups. Here the outputs are the snapshot's already.
+        for (int i = 0; i < data->m_GroupOutputCount; ++i)
+            data->m_GroupOutputs[i].active = FALSE;
         ClearPhysicsContactData(beh, man, data);
         data = NULL;
     }

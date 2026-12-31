@@ -379,8 +379,8 @@ CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
     if (!savestate::restore_world(&m, s.world, SnapshotStrict, error_, nullptr, nullptr, s.checked))
         return error_.c_str();
     s.checked = true;
-    // Only making a body or taking one away runs code that asks or moves its entity. Forces, springs and joints
-    // write the parameter that holds them.
+    // Only making a body or taking one away runs code that asks or moves its entity. Forces, springs, joints,
+    // listeners and contacts write the parameter that holds them, and no output.
     if (remove.empty() && create_ids.empty()) in.OwnStateOnly();
     if (live_.size() != target.size() || !remove.empty() || !create_ids.empty()) {
         live_ = target;
