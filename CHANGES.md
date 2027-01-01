@@ -13,6 +13,7 @@
 | IVP dependency | We pin `Swung0x48/source-physics` at `bd82012` for snapshot access, contact order checks and cached hull precision. | This build needs the downstream snapshot accessor. |
 | Snapshot blocks | Save, Load and Free Physics Snapshot expose slots to scripts. Loading rewinds physics while the script continues from the call. | These three blocks did not exist in the original game. |
 | Named surfaces | A host restoring a world can release a single named collision surface and its owned geometry without clearing the rest. | Downstream snapshot support. |
+| Handles for values | Physicalize reads its two names through `CKReadInput` of CKBuildingBlocks' `CKLent.h`. Nothing computes differently. At a merge, take upstream's version of these lines and run `python tools/lent-addresses/convert.py FOLDER` of reCK2 on this folder again. Then repair what the compiler still refuses. | Kept here for reCK2. |
 
 Conversions, time smoothing and vertex scaling use the `VxScalar` expressions of VxMath `a3d3c20` or newer.
 

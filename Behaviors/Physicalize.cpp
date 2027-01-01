@@ -10,6 +10,7 @@
 #include "CKIpionManager.h"
 
 #include <string.h>
+#include "../../CKLent.h"
 
 CKObjectDeclaration *FillBehaviorPhysicalizeDecl();
 CKERROR CreatePhysicalizeProto(CKBehaviorPrototype **pproto);
@@ -159,7 +160,7 @@ int Physicalize(const CKBehaviorContext &behcontext)
         float mass = 1.0f;
         beh->GetInputParameterValue(MASS, &mass);
 
-        CKSTRING collisionGroup = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
+        auto collisionGroup = CKReadInput<char>(beh, COLLISION_GROUP);
 
         CKBOOL startFrozen = FALSE;
         beh->GetInputParameterValue(START_FROZEN, &startFrozen);
@@ -176,7 +177,7 @@ int Physicalize(const CKBehaviorContext &behcontext)
         float rotSpeedDampening = 0.1f;
         beh->GetInputParameterValue(ROT_SPEED_DAMPENING, &rotSpeedDampening);
 
-        CKSTRING collisionSurface = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_SURFACE);
+        auto collisionSurface = CKReadInput<char>(beh, COLLISION_SURFACE);
 
         PhysicalizeSettings settings;
         if (!GetPhysicalizeSettings(beh, settings))
@@ -214,8 +215,8 @@ int Physicalize(const CKBehaviorContext &behcontext)
         IVP_Material *material = new IVP_Material_Simple(friction, elasticity);
         int ret = man->CreatePhysicsObjectOnParameters(ent, convexCount, convexMeshes, ballCount, ballPositions, ballRadii,
                                                        concaveCount, concaveMeshes,
-                                                       ballRadius, collisionSurface, shiftMassCenterPtr, fixed, material,
-                                                       mass, collisionGroup, startFrozen, enableCollision,
+                                                       ballRadius, collisionSurface.CStr(), shiftMassCenterPtr, fixed, material,
+                                                       mass, collisionGroup.CStr(), startFrozen, enableCollision,
                                                        autoCalcMassCenter, linearSpeedDampening, rotSpeedDampening);
         if (ret == CK_OK)
             man->OwnMaterial(ent, material);
