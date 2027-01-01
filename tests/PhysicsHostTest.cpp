@@ -1,4 +1,4 @@
-#include "PhysicsSDK.h"
+#include "CKAll.h"
 #include "CKIpionManager.h"
 #include "PhysicsHullProvider.h"
 #include "VxFPUControlWord.h"
@@ -8,6 +8,7 @@
 #include "RCK3dEntity.h"
 #include "RCK3dObject.h"
 #include "RCKMesh.h"
+#include "VxWindowFunctions.h"
 #include "ivp_core.hxx"
 #include "ivp_compact_surface.hxx"
 #include "ivp_contact_situation.hxx"
@@ -163,6 +164,18 @@ static void TimingAndState()
     f.manager->SetDeltaTime(16.582000732421875f);
     Check(Bits(f.manager->m_DeltaTime) == 0x41619db2, "smoothed physics timestep rounds to float");
     Check(Bits(f.manager->m_PhysicsDeltaTime) == 0x3c9e418f, "physics delta must retain the double intermediate");
+    const float deltas[] = {4.16666651f, 13.01f, 17.33f, 0.001f};
+    float previous = f.manager->m_DeltaTime;
+    for (int i = 0; i < 64; ++i)
+    {
+        const float delta = deltas[i % 4];
+        const double smoothed = (previous * 3.0 + delta) * 0.25;
+        f.manager->SetDeltaTime(delta);
+        previous = (float)smoothed;
+        Check(Bits(f.manager->m_DeltaTime) == Bits(previous), "stored frame time");
+        Check(Bits(f.manager->m_PhysicsDeltaTime) == Bits((float)(smoothed * f.manager->m_PhysicsTimeFactor)),
+              "scale before storing the smoothed frame time");
+    }
     const PhysicsRTStateApi *api = PhysicsRT_GetStateApi(1);
     Check(api && api->size == sizeof(*api) && api->version == 1, "state API v1 layout");
     Check(!PhysicsRT_GetStateApi(0) && !PhysicsRT_GetStateApi(2), "reject unsupported state API versions");
@@ -435,6 +448,32 @@ static void MatrixConversions()
     VxConvertMatrix(matrix, converted);
     VxConvertMatrix(converted, roundtrip);
     Check(std::memcmp(&matrix, &roundtrip, sizeof(matrix)) == 0, "matrix transpose round trip");
+
+    // Halfway between adjacent floats, first with an even and then an odd low bit.
+    const double half = 1.0 / 16777216.0;
+    converted.vv.k[0] = 1.0 + half;
+    converted.vv.k[1] = 1.0 + 3.0 * half;
+    converted.vv.k[2] = -0.0;
+    VxVector position;
+    VxConvertVector(converted.vv, position);
+    Check(Bits(position.x) == 0x3f800000 && Bits(position.y) == 0x3f800002 && Bits(position.z) == 0x80000000,
+          "point conversion preserves ties to even and negative zero");
+    converted.set_elem(1, 2, -converted.vv.k[1]);
+    VxConvertMatrix(converted, roundtrip);
+    Check(Bits(roundtrip[2][1]) == 0xbf800002 && Bits(roundtrip[3][0]) == Bits(position.x) &&
+          Bits(roundtrip[3][1]) == Bits(position.y) && Bits(roundtrip[3][2]) == Bits(position.z),
+          "matrix rotation and translation rounding");
+
+    IVP_U_Quat rotation;
+    rotation.x = converted.vv.k[0];
+    rotation.y = -converted.vv.k[1];
+    rotation.z = converted.vv.k[2];
+    rotation.w = 1.0 + 5.0 * half;
+    VxQuaternion quaternion;
+    VxConvertQuaternion(rotation, quaternion);
+    Check(Bits(quaternion.x) == 0x3f800000 && Bits(quaternion.y) == 0xbf800002 &&
+          Bits(quaternion.z) == 0x80000000 && Bits(quaternion.w) == 0x3f800002,
+          "quaternion conversion preserves component order and rounding");
 }
 
 struct BehaviorPrototypeCounts
@@ -549,7 +588,7 @@ static void ObjectAndConstraintLifetimes()
     CKObjectDeclaration *(*fills[])() = {FillBehaviorPhysicsForceDecl, FillBehaviorPhysicsBallJointDecl,
                                          FillBehaviorPhysicsHingeDecl, FillBehaviorSetPhysicsSliderDecl,
                                          FillBehaviorSetPhysicsSpringDecl};
-    for (auto fill : fills)
+    for (CKObjectDeclaration *(*fill)() : fills)
     {
         HostFixture f;
         CK3dEntity *a = f.Entity("A"), *b = f.Entity("B"), *axis = f.Entity("axis");
@@ -654,34 +693,152 @@ static CKParameter *InputValue(CKBehavior *behavior, int index)
     return input->GetRealSource();
 }
 
-static void LegacyPhysicalizeCount()
+static void LegacyPhysicalize()
 {
     HostFixture f;
-    CK3dEntity *owner = f.Entity("legacy");
+    CK3dEntity *owner = f.Entity("paper");
     CKBehavior *behavior = f.Behavior(FillBehaviorPhysicalizeDecl, owner);
-    int convexes = 0, balls = 1;
-    behavior->SetLocalParameterValue(0, &convexes);
-    behavior->SetLocalParameterValue(1, &balls);
+    // Gameplay.nmo stores Convex Count, Concave Count and Shift Mass Center.
+    CKDestroyObject(behavior->RemoveLocalParameter(1));
+    CKParameterLocal *concave = behavior->GetLocalParameter(1);
+    CKParameterLocal *offset = behavior->GetLocalParameter(2);
+    CKBOOL automatic = FALSE;
+    InputValue(behavior, 7)->SetValue(&automatic);
+    InputValue(behavior, 10)->SetStringValue("paper");
+    CKMesh *mesh = (CKMesh *)f.context->CreateObject(CKCID_MESH, "paper hull");
+    VxVector vertices[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    Check(mesh && mesh->SetVertexCount(4), "create paper hull");
+    for (int i = 0; i < 4; ++i)
+        mesh->SetVertexPosition(i, &vertices[i]);
+    SetObject(behavior, 11, mesh);
 
-    CKParameterLocal *local = behavior->GetLocalParameter(2);
-    local->SetGUID(CKPGUID_VECTOR);
-    VxVector shift(0, 1, -2);
-    int count = 2;
-    std::memcpy(&shift.x, &count, sizeof(count));
-    local->SetValue(&shift);
-    Check(local->GetDataSize() == sizeof(shift), "legacy vector width");
-    behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
-    Check(behavior->GetInputParameterCount() == 15, "first word counts two concave meshes");
+    int count = f.context->GetObjectCount();
+    Check(f.Run(behavior) == CKBR_OK, "physicalize legacy convex");
+    PhysicsObject *object = f.manager->GetPhysicsObject(owner);
+    Check(object && object->m_RealObject->get_type() == IVP_POLYGON, "paper uses a convex mesh");
+    Check(f.context->GetObjectCount() == count, "reading legacy settings creates no CK objects");
+    Check(f.Run(behavior, 1) == CKBR_OK, "release legacy convex");
 
-    shift.x = 0.0f;
-    local->SetValue(&shift);
-    behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
-    Check(behavior->GetInputParameterCount() == 13, "sphere only");
-    VxVector center(0, 0, 0);
-    float radius = 1;
-    InputValue(behavior, 11)->SetValue(&center);
-    InputValue(behavior, 12)->SetValue(&radius);
-    Check(f.Run(behavior) == CKBR_OK && f.manager->GetPhysicsObject(owner), "legacy sphere");
+    VxVector shift(-0.25f, 0.5f, 0.125f);
+    offset->SetValue(&shift);
+    Check(f.Run(behavior) == CKBR_OK, "physicalize with a manual center");
+    object = f.manager->GetPhysicsObject(owner);
+    Check(object != NULL, "shifted paper object");
+    const IVP_U_Float_Point *translation = object->m_RealObject->get_shift_core_f_object();
+    Check(translation->k[0] == -shift.x && translation->k[1] == -shift.y && translation->k[2] == -shift.z,
+          "third local sets the object offset from the center of mass");
+    Check(f.Run(behavior, 1) == CKBR_OK, "release shifted convex");
+
+    int one = 1;
+    concave->SetValue(&one);
+    for (int edit = 0; edit < 2; ++edit)
+    {
+        Check(behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED) == CK_OK, "edit legacy settings");
+        Check(behavior->GetInputParameterCount() == 13 && behavior->GetInputParameter(11)->GetGUID() == CKPGUID_MESH &&
+                  behavior->GetInputParameter(12)->GetGUID() == CKPGUID_MESH,
+              "legacy concave follows the convex without ball inputs");
+        Check(behavior->GetLocalParameterCount() == 3 && behavior->GetLocalParameter(1) == concave &&
+                  behavior->GetLocalParameter(2) == offset, "retain legacy locals in place");
+    }
+
+    int zero = 0;
+    behavior->SetLocalParameterValue(0, &zero);
+    Check(behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED) == CK_OK &&
+              behavior->GetInputParameterCount() == 12, "one legacy concave mesh");
+    Check(mesh->SetFaceCount(4), "create concave mesh faces");
+    mesh->SetFaceVertexIndex(0, 0, 2, 1);
+    mesh->SetFaceVertexIndex(1, 0, 1, 3);
+    mesh->SetFaceVertexIndex(2, 0, 3, 2);
+    mesh->SetFaceVertexIndex(3, 1, 2, 3);
+    InputValue(behavior, 10)->SetStringValue("legacy concave");
+    CK_ID id = mesh->GetID();
+    InputValue(behavior, 11)->SetValue(&id);
+    Check(f.Run(behavior) == CKBR_OK && f.manager->GetCollisionSurface("legacy concave"),
+          "build a concave surface from the second local");
+}
+
+static void CheckLegacyLocals(CKBehavior *behavior, const VxVector &shift)
+{
+    Check(behavior && behavior->GetLocalParameterCount() == 3, "three saved Physicalize settings");
+    CKParameterLocal *convex = behavior->GetLocalParameter(0);
+    CKParameterLocal *concave = behavior->GetLocalParameter(1);
+    CKParameterLocal *offset = behavior->GetLocalParameter(2);
+    int value = 0;
+    VxVector center;
+    Check(convex && convex->GetGUID() == CKPGUID_INT && convex->GetDataSize() == sizeof(value) &&
+              convex->GetValue(&value) == CK_OK && value == 1, "saved convex count");
+    Check(concave && concave->GetGUID() == CKPGUID_INT && concave->GetDataSize() == sizeof(value) &&
+              concave->GetValue(&value) == CK_OK && value == 2, "saved concave count");
+    Check(offset && offset->GetGUID() == CKPGUID_VECTOR && offset->GetDataSize() == sizeof(center) &&
+              offset->GetValue(&center) == CK_OK && center == shift, "saved mass center");
+}
+
+static void LegacyPhysicalizeRoundTrip()
+{
+    HostFixture f;
+    CKBehavior *behavior = f.Behavior(FillBehaviorPhysicalizeDecl, f.Entity("legacy"));
+    CKDestroyObject(behavior->RemoveLocalParameter(1));
+    int concave = 2;
+    VxVector shift(-1, 2, 3);
+    behavior->SetLocalParameterValue(1, &concave);
+    behavior->SetLocalParameterValue(2, &shift);
+    Check(behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED) == CK_OK, "edit before copy");
+    CKBehavior *copy = (CKBehavior *)f.context->CopyObject(behavior);
+    CheckLegacyLocals(copy, shift);
+
+    char path[64];
+    snprintf(path, sizeof(path), "Physicalize-%p.nmo", (void *)copy);
+    Check(!VxFileExists(path), "unused Physicalize test filename");
+    CKFile file(f.context);
+    Check(file.StartSave(path) == CK_OK, "start Physicalize save");
+    file.SaveObject(copy);
+    CKERROR saved = file.EndSave();
+    HostFixture restored;
+    CKFile reader(restored.context);
+    CKERROR loaded = reader.Load(path, NULL);
+    Check(VxDeleteFile(path), "remove Physicalize test file");
+    Check(saved == CK_OK && loaded == CK_OK, "save and load legacy Physicalize");
+    CKBehavior *block = (CKBehavior *)restored.context->GetObjectByNameAndClass(copy->GetName(), CKCID_BEHAVIOR);
+    CheckLegacyLocals(block, shift);
+}
+
+static void CheckInvalidSettings(HostFixture &f, CKBehavior *behavior, CKParameterIn *mesh)
+{
+    Check(behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED) == CKERR_INVALIDPARAMETER,
+          "reject unexpected settings before editing");
+    Check(behavior->GetInputParameterCount() == 12 && behavior->GetInputParameter(11) == mesh,
+          "invalid settings retain the original input");
+    Check(f.Run(behavior) == CKBR_PARAMETERERROR && f.manager->GetPhysicsObjectCount() == 0,
+          "invalid settings create no physics object");
+}
+
+static void PhysicalizeSettingsValidation()
+{
+    HostFixture f;
+    CK3dEntity *owner = f.Entity("settings");
+    CKBehavior *behavior = f.Behavior(FillBehaviorPhysicalizeDecl, owner);
+    int zero = 0, one = 1;
+    behavior->SetLocalParameterValue(0, &zero);
+    behavior->SetLocalParameterValue(2, &one);
+    Check(behavior->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED) == CK_OK, "edit four settings");
+    CKParameterIn *mesh = behavior->GetInputParameter(11);
+    Check(behavior->GetInputParameterCount() == 12 && mesh && mesh->GetGUID() == CKPGUID_MESH &&
+              !std::strcmp(mesh->GetName(), "concave 1"), "Levelinit concave input");
+
+    CKParameterLocal *count = behavior->GetLocalParameter(2);
+    count->SetGUID(CKPGUID_FLOAT);
+    CheckInvalidSettings(f, behavior, mesh);
+    count->SetGUID(CKPGUID_INT);
+    VxVector oversized(0, 0, 0);
+    count->SetValue(&oversized, sizeof(oversized));
+    CheckInvalidSettings(f, behavior, mesh);
+    count->SetValue(&one, sizeof(one));
+    behavior->SetLocalParameterValue(3, &zero, sizeof(zero));
+    CheckInvalidSettings(f, behavior, mesh);
+    CKDestroyObject(behavior->RemoveLocalParameter(3));
+    CheckInvalidSettings(f, behavior, mesh);
+    CKDestroyObject(behavior->RemoveLocalParameter(2));
+    CheckInvalidSettings(f, behavior, mesh);
 }
 
 static void PhysicalizeAndGlobals()
@@ -897,13 +1054,13 @@ static void PhysicsSnapshotRoundTrip()
             if (i == 7) live.manager->SetGravity(VxVector(0, -3.5f, 1));
             live.manager->Simulate(15.f + (i % 3));
         }
-        auto *obj = live.manager->GetPhysicsObject(live.a);
+        PhysicsObject *obj = live.manager->GetPhysicsObject(live.a);
         obj->m_ContactData->m_GroupOutputs[0].number = 1;
         live.manager->GetContactManager()->AddRecord(obj, 0, live.manager->GetSimulationTime());
         // Include a draw between the last recorded step and capture.
         PhysicsRT_GetStateApi(1)->random();
         seed = live.manager->GetEnvironment()->get_movement_check_seed();
-        auto saved = CKRuntimeSnapshot::Capture(live.context, 7, blob, &live.section, 1);
+        CKSnapshotResult saved = CKRuntimeSnapshot::Capture(live.context, 7, blob, &live.section, 1);
         if (saved) std::printf("capture status %d ", int(saved));
         Check(saved == CK_SNAPSHOT_OK, "capture physics scene");
         for (int i = 0; i < 12; ++i) live.manager->Simulate(16);
@@ -918,7 +1075,7 @@ static void PhysicsSnapshotRoundTrip()
     void *handle = nullptr;
     fresh.spring->GetLocalParameterValue(0, &handle);
     Check(handle != nullptr, "fresh spring bound");
-    auto result = CKRuntimeSnapshot::Restore(fresh.context, 7, blob.Begin(), blob.Size(), &fresh.section, 1);
+    CKSnapshotResult result = CKRuntimeSnapshot::Restore(fresh.context, 7, blob.Begin(), blob.Size(), &fresh.section, 1);
     if (result) std::printf("restore status %d ", int(result));
     Check(result == CK_SNAPSHOT_OK, "restore physics scene");
     Check(fresh.manager->GetEnvironment()->get_movement_check_seed() == seed, "restore movement check seed");
@@ -977,7 +1134,9 @@ int RunPhysicsHostTests(int &total)
                           {"Object and constraint lifetimes", ObjectAndConstraintLifetimes},
                           {"Collision output isolation", CollisionOutputs},
                           {"Contact settings and cleanup", ContactSettingsAndCleanup},
-                          {"Legacy Physicalize count width", LegacyPhysicalizeCount},
+                          {"Legacy Physicalize settings", LegacyPhysicalize},
+                          {"Legacy Physicalize copy and file round trip", LegacyPhysicalizeRoundTrip},
+                          {"Physicalize settings validation", PhysicalizeSettingsValidation},
                           {"Physicalize, impulse and global behaviors", PhysicalizeAndGlobals},
                           {"Local multiball and double-anchor support", MultiBallAndDoubleAnchor},
                           {"Buoyancy reinstall after reset", BuoyancyReset}};

@@ -1066,15 +1066,10 @@ void CKIpionManager::SetSimulationTimeStep(double step)
 
 void CKIpionManager::SetDeltaTime(float delta)
 {
-    VxScalarContext arithmetic;
-    VxScalarInitContext(arithmetic);
-    const VxScalar previous = VxScalarMultiply(arithmetic, VxScalarLoad(arithmetic, m_DeltaTime),
-                                               VxScalarLoad(arithmetic, 3));
-    const VxScalar smoothed = VxScalarMultiply(arithmetic,
-        VxScalarAdd(arithmetic, previous, VxScalarLoad(arithmetic, delta)), VxScalarLoad(arithmetic, 0.25f));
-    m_DeltaTime = VxScalarStore(arithmetic, smoothed);
-    m_PhysicsDeltaTime = VxScalarStore(arithmetic,
-        VxScalarMultiply(arithmetic, smoothed, VxScalarLoad(arithmetic, m_PhysicsTimeFactor)));
+    const VxScalarContext math;
+    const VxScalar smoothed = (math.Load(m_DeltaTime) * 3 + delta) * 0.25f;
+    m_DeltaTime = smoothed.ToFloat();
+    m_PhysicsDeltaTime = (smoothed * m_PhysicsTimeFactor).ToFloat();
 }
 
 void CKIpionManager::SetTimeFactor(float factor)
@@ -1391,15 +1386,12 @@ int CKIpionManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKM
 
     IVP_U_Vector<IVP_U_Point> points(count);
     IVP_U_Point *pts = new IVP_U_Point[count];
-    VxScalarContext arithmetic;
-    VxScalarInitContext(arithmetic);
+    const VxScalarContext math;
     for (int p = 0; p < count; ++p)
     {
         const VxVector *vertex = vertices[p];
         for (int axis = 0; axis < 3; ++axis)
-            pts[p].k[axis] = VxScalarStoreDouble(arithmetic,
-                VxScalarMultiply(arithmetic, VxScalarLoad(arithmetic, (*vertex)[axis]),
-                                   VxScalarLoad(arithmetic, s[axis])));
+            pts[p].k[axis] = (math.Load((*vertex)[axis]) * s[axis]).ToDouble();
 
         points.add(&pts[p]);
     }

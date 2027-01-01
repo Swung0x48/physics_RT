@@ -47,7 +47,6 @@ set(PHYSICS_RT_SOURCES
         Snapshot/Capture.cpp
         Snapshot/Restore.cpp
         Convert.h
-        PhysicsSDK.h
         ${PHYSICS_RT_BEHAVIOR_SOURCES}
 )
 if (CK2_ENABLE_RUNTIME_SNAPSHOT)

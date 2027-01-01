@@ -1,6 +1,6 @@
 // Joint anchors and controller order.
 // See Snapshot/LICENSE. Core-relative anchors must survive removal of a body.
-#include "../PhysicsSDK.h"
+#include "CKAll.h"
 #include "../CKIpionManager.h"
 #include "Joint.h"
 #include "ivp_physics.hxx"
