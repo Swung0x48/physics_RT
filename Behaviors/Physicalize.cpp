@@ -125,6 +125,7 @@ static CKBOOL GetPhysicalizeSettings(CKBehavior *beh, PhysicalizeSettings &setti
 
 int Physicalize(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 

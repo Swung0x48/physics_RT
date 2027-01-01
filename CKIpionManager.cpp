@@ -276,6 +276,7 @@ CKSnapshotSupport* CKIpionManager::GetSnapshotSupport() {
 
 CKIpionManager::~CKIpionManager()
 {
+    PhysicsScope scope(this);
 #if PHYSICS_WORLD_SNAPSHOTS
     delete m_WorldState;
     m_WorldState = nullptr;
@@ -289,7 +290,7 @@ CKIpionManager::~CKIpionManager()
 CKERROR CKIpionManager::OnCKInit()
 {
     if (!m_CollisionSurfaces)
-        m_CollisionSurfaces = new IVP_U_String_Hash(64);
+        ClearCollisionSurfaces();
 
     m_TimeManager = m_Context->GetTimeManager();
     m_PhysicsTimeFactor = 0.001f;
@@ -358,6 +359,7 @@ CKERROR CKIpionManager::PostProcess()
 
 CKERROR CKIpionManager::SequenceToBeDeleted(CK_ID *objids, int count)
 {
+    PhysicsScope scope(this);
     for (int i = 0; i < count; ++i)
     {
         CKObject *obj = m_Context->GetObject(objids[i]);
@@ -425,14 +427,6 @@ void CKIpionManager::ResetPhysicsBehaviorHandles(CK3dEntity *entity, CKBOOL dele
 
     const CK_ID *ids = m_Context->GetObjectsListByClassID(CKCID_BEHAVIOR);
     int count = m_Context->GetObjectsCountByClassID(CKCID_BEHAVIOR);
-#if PHYSICS_WORLD_SNAPSHOTS
-    if (m_HandleBehaviors)
-    {
-        ids = m_HandleBehaviors->data();
-        count = (int)m_HandleBehaviors->size();
-    }
-#endif
-
     for (int i = 0; i < count; ++i)
     {
         CKBehavior *beh = (CKBehavior *)m_Context->GetObject(ids[i]);
@@ -513,9 +507,6 @@ void CKIpionManager::RemovePhysicsObject(CK3dEntity *entity)
         return;
 
     const CK_ID owner = entity->GetID();
-#if PHYSICS_WORLD_SNAPSHOTS
-    if (m_WorldState) m_WorldState->Removed(owner);
-#endif
     m_PhysicsObjects.Remove(owner);
     DeletePrivateCollisionSurface(owner);
     DeleteMaterial(owner);
@@ -533,6 +524,7 @@ int CKIpionManager::CreatePhysicsObjectOnParameters(CK3dEntity *target, int conv
     if (!target || !m_Environment || convexCount < 0 || ballCount < 0 || concaveCount < 0 ||
         (convexCount > 0 && !convexes) || (concaveCount > 0 && !concaves))
         return CKERR_INVALIDPARAMETER;
+    PhysicsScope scope(this);
 
     if (GetPhysicsObject(target))
         return CKERR_ALREADYPRESENT;
@@ -592,13 +584,14 @@ int CKIpionManager::CreatePhysicsObjectOnParameters(CK3dEntity *target, int conv
         IVP_SurfaceManager *surman = GetCollisionSurface(collisionSurface);
         if (!surman)
         {
+            IVP_Region_Scope outside(NULL);
             IVP_Compact_Surface *compactSurface =
                 GetOrBuildCollisionSurface(target, convexCount, convexes, concaveCount, concaves, scale);
             if (compactSurface)
             {
                 surman = new IVP_SurfaceManager_Polygon(compactSurface);
                 if (surman)
-                    AddCollisionSurface(collisionSurface, surman, compactSurface);
+                    surman = AddCollisionSurface(collisionSurface, surman, compactSurface);
                 else
                     ivp_free_aligned(compactSurface);
             }
@@ -630,9 +623,6 @@ int CKIpionManager::CreatePhysicsObjectOnParameters(CK3dEntity *target, int conv
         if (fabsf(po.m_WorldScale[axis] - 1.0f) <= 2.0f * FLT_EPSILON)
             po.m_WorldScale[axis] = 1.0f;
     m_PhysicsObjects.Insert(target->GetID(), po);
-#if PHYSICS_WORLD_SNAPSHOTS
-    if (m_WorldState) m_WorldState->Created(createParams);
-#endif
 
     return CK_OK;
 }
@@ -741,6 +731,7 @@ int CKIpionManager::RememberConvexSurface(CK3dEntity *target, int convexCount, C
         return -1;
     if (m_ConvexCache->entries.count(inputs))
         return 0;
+    IVP_Region_Scope outside(NULL);
     IVP_Compact_Surface *surface = BuildCollisionSurface(target, convexCount, convexes, 0, NULL, scale);
     if (!surface)
         return -1;
@@ -888,6 +879,7 @@ void CKIpionManager::CreateEnvironment()
 	if (m_Environment)
 		return;
 
+    PhysicsScope scope(this);
     IVP_Application_Environment appEnv;
     appEnv.material_manager = new IVP_Material_Manager(IVP_TRUE);
     appEnv.performancecounter = new IVP_PerformanceCounter_Simple();
@@ -928,6 +920,7 @@ void CKIpionManager::CreateEnvironment()
 
 void CKIpionManager::DestroyEnvironment(CKBOOL resetBehaviorHandles)
 {
+    PhysicsScope scope(this);
 #if PHYSICS_WORLD_SNAPSHOTS
     if (m_WorldState) m_WorldState->Clear();
 #endif
@@ -1006,6 +999,7 @@ void CKIpionManager::DestroyEnvironment(CKBOOL resetBehaviorHandles)
 
 void CKIpionManager::Simulate(float deltaTime)
 {
+    PhysicsScope scope(this);
     if (ProcessPendingReset())
         return;
 
@@ -1104,6 +1098,7 @@ void CKIpionManager::OwnCollisionSurface(IVP_SurfaceManager *collisionSurface, I
     if (!collisionSurface)
         return;
 
+    IVP_Region_Scope outside(NULL);
     m_CollisionSurfaceOwners.add(new PhysicsCollisionSurface(collisionSurface, compactSurface));
 }
 
@@ -1117,23 +1112,24 @@ void CKIpionManager::OwnPrivateCollisionSurface(CK3dEntity *owner, IVP_SurfaceMa
         new PhysicsPrivateCollisionSurface(owner->GetID(), collisionSurface, compactSurface));
 }
 
-void CKIpionManager::AddCollisionSurface(const char *name, IVP_SurfaceManager *collisionSurface,
-                                         IVP_Compact_Surface *compactSurface)
+IVP_SurfaceManager *CKIpionManager::AddCollisionSurface(const char *name, IVP_SurfaceManager *collisionSurface,
+                                                         IVP_Compact_Surface *compactSurface)
 {
     if (!name || !collisionSurface)
-        return;
+        return NULL;
 
+    // Named surfaces never change and a snapshot refers to them, so they are of no region.
+    IVP_Region_Scope outside(NULL);
     if (!m_CollisionSurfaces)
         m_CollisionSurfaces = new IVP_U_String_Hash(64);
 
-    if (name)
-    {
-        m_CollisionSurfaces->add(name, collisionSurface);
-        OwnCollisionSurface(collisionSurface, compactSurface);
 #if PHYSICS_WORLD_SNAPSHOTS
-        if (m_WorldState) m_WorldState->AddedSurface(name);
+    if (m_WorldState)
+        m_WorldState->AddedSurface(name, collisionSurface, compactSurface);
 #endif
-    }
+    m_CollisionSurfaces->add(name, collisionSurface);
+    OwnCollisionSurface(collisionSurface, compactSurface);
+    return collisionSurface;
 }
 
 CKBOOL CKIpionManager::RemoveCollisionSurface(const char *name)
@@ -1146,9 +1142,6 @@ CKBOOL CKIpionManager::RemoveCollisionSurface(const char *name)
         return FALSE;
 
     m_CollisionSurfaces->remove(name);
-#if PHYSICS_WORLD_SNAPSHOTS
-    if (m_WorldState) m_WorldState->RemovedSurfaces();
-#endif
 
     for (int i = m_CollisionSurfaceOwners.len() - 1; i >= 0; --i)
     {
@@ -1156,23 +1149,31 @@ CKBOOL CKIpionManager::RemoveCollisionSurface(const char *name)
         if (surface && surface->m_SurfaceManager == surman)
         {
             m_CollisionSurfaceOwners.remove_at(i);
-            DeleteCollisionSurfaceOwner(surface);
+            DeleteNamedSurface(surface);
         }
     }
 
     return TRUE;
 }
 
-void CKIpionManager::DeleteCollisionSurfaces()
+// The snapshots of a world keep the surfaces they know until the environment ends.
+void CKIpionManager::DeleteNamedSurface(PhysicsCollisionSurface *surface)
 {
 #if PHYSICS_WORLD_SNAPSHOTS
-    if (m_WorldState) m_WorldState->RemovedSurfaces();
+    if (m_WorldState && surface && m_WorldState->RemovedSurface(surface->m_SurfaceManager))
+        delete surface;
+    else
 #endif
+        DeleteCollisionSurfaceOwner(surface);
+}
+
+void CKIpionManager::DeleteCollisionSurfaces()
+{
     for (int i = m_CollisionSurfaceOwners.len() - 1; i >= 0; --i)
     {
         PhysicsCollisionSurface *surface = m_CollisionSurfaceOwners.element_at(i);
         m_CollisionSurfaceOwners.remove_at(i);
-        DeleteCollisionSurfaceOwner(surface);
+        DeleteNamedSurface(surface);
     }
 
     if (m_ConvexCache)
@@ -1202,11 +1203,13 @@ void CKIpionManager::DeletePrivateCollisionSurfaces()
         m_PrivateCollisionSurfaceOwners.remove_at(i);
         DeleteCollisionSurfaceOwner(surface);
     }
+    m_PrivateCollisionSurfaceOwners.clear();
 }
 
 void CKIpionManager::ClearCollisionSurfaces()
 {
     DeleteCollisionSurfaces();
+    IVP_Region_Scope outside(NULL);
     m_CollisionSurfaces = new IVP_U_String_Hash(64);
 }
 
@@ -1244,6 +1247,7 @@ void CKIpionManager::DeleteMaterials()
             delete owned;
         }
     }
+    m_MaterialOwners.clear();
 }
 
 void CKIpionManager::ClearLiquidSurfaces()
@@ -1255,6 +1259,7 @@ void CKIpionManager::ClearLiquidSurfaces()
         m_LiquidSurfaces.remove_at(i);
         delete surface;
     }
+    m_LiquidSurfaces.clear();
 }
 
 void CKIpionManager::SetupCollisionDetectID()

@@ -12,7 +12,6 @@ extern "C" void* DetachPhysicsCallback(CKIpionManager*, int, int);
 extern "C" void FreePhysicsCallback(void*);
 
 bool PhysicsForceBody(CKIpionManager&, CKBehavior*, CK_ID&);
-bool PhysicsForceAttach(CKIpionManager&, CKBehavior*, CK_ID, const double*, const double*);
 
 struct PhysicsCollisionListenerState {
     int exists;
@@ -22,7 +21,6 @@ struct PhysicsCollisionListenerState {
     int collisionID;
 };
 void GetPhysicsCollisionListener(CKBehavior *beh, PhysicsCollisionListenerState *out);
-bool SetPhysicsCollisionListener(CKBehavior *beh, const PhysicsCollisionListenerState *in);
 
 // Output groups and their last contact records.
 #define PHYSICS_CONTACT_GROUPS 32
@@ -40,9 +38,7 @@ struct PhysicsContactRecordState {
     CK_ID body;
 };
 void GetPhysicsContact(CKBehavior *beh, PhysicsContactState *out);
-bool SetPhysicsContact(CKBehavior *beh, const PhysicsContactState *in);
 int GetPhysicsContactRecords(CKContext *context, PhysicsContactRecordState *out, int max);
-bool SetPhysicsContactRecords(CKContext *context, const PhysicsContactRecordState *in, int count);
 
 // A spring needs both object-relative and core-relative anchors.
 struct PhysicsSpringState {
@@ -54,5 +50,3 @@ struct PhysicsSpringState {
     int onlyStretch;
 };
 void GetPhysicsSpring(CKBehavior *beh, PhysicsSpringState *out);
-void ReleasePhysicsSpring(CKBehavior *beh);
-bool CreatePhysicsSpring(CKBehavior *beh, const PhysicsSpringState *in);

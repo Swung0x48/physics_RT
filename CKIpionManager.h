@@ -4,11 +4,11 @@
 #include "PhysicsSDK.h"
 #include "CKAttributeManager.h"
 #include "CKContext.h"
-#include "XNHashTable.h"
 #include "XClassArray.h"
 #include "VxTimeProfiler.h"
 
 #include "ivu_types.hxx"
+#include "ivu_region.hxx"
 #include "ivu_string_hash.hxx"
 #include "ivp_physics.hxx"
 #include "ivp_time.hxx"
@@ -30,6 +30,7 @@
 
 #include "PhysicsCallback.h"
 #include "PhysicsContact.h"
+#include "PhysicsObjectTable.h"
 #include "PhysicsSnapshotSlots.h"
 #include "PhysicsSnapshotState.h"
 
@@ -46,6 +47,7 @@ class PhysicsCollisionListener;
 
 class PhysicsCollisionSurface
 {
+    IVP_POOLED
 public:
     PhysicsCollisionSurface(IVP_SurfaceManager *surfaceManager = NULL, IVP_Compact_Surface *compactSurface = NULL)
         : m_SurfaceManager(surfaceManager), m_CompactSurface(compactSurface) {}
@@ -66,6 +68,7 @@ public:
 
 class PhysicsMaterialOwner
 {
+    IVP_POOLED
 public:
     PhysicsMaterialOwner(CK_ID owner = 0, IVP_Material *material = NULL)
         : m_Owner(owner), m_Material(material) {}
@@ -73,31 +76,6 @@ public:
     CK_ID m_Owner;
     IVP_Material *m_Material;
 };
-
-class PhysicsObject
-{
-public:
-    PhysicsObject() : m_RealObject(NULL), m_WorldScale(1.0f, 1.0f, 1.0f),
-                      m_FrictionCount(0), m_FrictionTime(0),
-                      m_ContactData(NULL) {}
-
-    ~PhysicsObject()
-    {
-        if (m_ContactData)
-        {
-            delete m_ContactData;
-            m_ContactData = NULL;
-        }
-    }
-
-    IVP_Real_Object *m_RealObject;
-    VxVector m_WorldScale;
-    int m_FrictionCount;
-    IVP_Time m_FrictionTime;
-    PhysicsContactData *m_ContactData;
-};
-
-typedef XNHashTable<PhysicsObject, CK_ID> PhysicsObjectTable;
 
 class CKIpionManager : public CKBaseManager
 {
@@ -251,8 +229,10 @@ public:
     void OwnCollisionSurface(IVP_SurfaceManager *collisionSurface, IVP_Compact_Surface *compactSurface);
     void OwnPrivateCollisionSurface(CK3dEntity *owner, IVP_SurfaceManager *collisionSurface,
                                     IVP_Compact_Surface *compactSurface);
-    void AddCollisionSurface(const char *name, IVP_SurfaceManager *collisionSurface,
-                             IVP_Compact_Surface *compactSurface);
+    // Returns what is under the name from now on: an equal surface from before, which a snapshot still knows, takes
+    // the place of the given one.
+    IVP_SurfaceManager *AddCollisionSurface(const char *name, IVP_SurfaceManager *collisionSurface,
+                                            IVP_Compact_Surface *compactSurface);
 
     // Remove one named surface and release its owned geometry.
     CKBOOL RemoveCollisionSurface(const char *name);
@@ -293,6 +273,9 @@ public:
         return (CKIpionManager *)context->GetManagerByGuid(TT_PHYSICS_MANAGER_GUID);
     }
 
+    // The memory of everything the solver and this manager keep for the world, but for named collision surfaces, which
+    // never change. The first member: it goes last.
+    IVP_Region m_Region;
     IVP_U_Vector<IVP_Real_Object> m_MovableObjects;
     IVP_U_Vector<CK3dEntity> m_Entities;
     IVP_U_Vector<PhysicsMaterialOwner> m_MaterialOwners;
@@ -334,8 +317,6 @@ public:
     // Borrowed from the active collision filter until it detaches or the world ends.
     physics_rt::CollisionGroups *m_SnapshotGroups = nullptr;
     bool m_RestoringSnapshot = false;
-    // During a restore: every IsPhysicsHandleBehavior of the world, so that a body that goes need not look for them.
-    const std::vector<CK_ID> *m_HandleBehaviors = nullptr;
     class PhysicsWorldState* m_WorldState = nullptr;
 
 private:
@@ -344,10 +325,22 @@ private:
     CKBOOL m_TimeUnprofiledLookups = TRUE;
     PhysicsConvexCache *m_ConvexCache = nullptr;
     PhysicsHullProvider *m_HullStore = nullptr;
+    void DeleteNamedSurface(PhysicsCollisionSurface *surface);
     IVP_Compact_Surface *GetOrBuildCollisionSurface(CK3dEntity *target, int convexCount, CKMesh **convexes,
                                                    int concaveCount, CKMesh **concaves, VxVector &scale);
     IVP_Compact_Surface *BuildCollisionSurface(CK3dEntity *target, int convexCount, CKMesh **convexes,
                                               int concaveCount, CKMesh **concaves, VxVector &scale);
+};
+
+// At every way into physics: the memory asked for from here on is that world's.
+class PhysicsScope
+{
+public:
+    explicit PhysicsScope(CKIpionManager *manager) : m_Scope(manager ? &manager->m_Region : NULL) {}
+    explicit PhysicsScope(CKContext *context) : PhysicsScope(CKIpionManager::GetManager(context)) {}
+
+private:
+    IVP_Region_Scope m_Scope;
 };
 
 #endif // PHYSICS_RT_IPIONMANAGER_H

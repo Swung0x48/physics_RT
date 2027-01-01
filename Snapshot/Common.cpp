@@ -1357,6 +1357,7 @@ namespace physics_rt {
 }
 
 bool CKIpionManager::CaptureSnapshot(std::vector<uint8_t>& out, std::string& error, physics_rt::SnapshotReport* report) {
+    PhysicsScope scope(this);
     error.clear();
     if (report) *report = physics_rt::SnapshotReport{};
     physics_rt::savestate::world_record world;

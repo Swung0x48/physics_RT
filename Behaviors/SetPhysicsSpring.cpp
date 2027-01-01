@@ -175,6 +175,7 @@ PhysicsCallback *MakeSpringCallback(CKIpionManager *man, CKBehavior *beh)
 
 int SetPhysicsSpring(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
@@ -222,6 +223,7 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
 
 CKERROR SetPhysicsSpringCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     if (behcontext.CallbackMessage == CKM_BEHAVIORRESET ||
         behcontext.CallbackMessage == CKM_BEHAVIORDELETE ||
         behcontext.CallbackMessage == CKM_BEHAVIORDETACH)
@@ -287,60 +289,4 @@ void GetPhysicsSpring(CKBehavior *beh, PhysicsSpringState *out)
     out->damp = spring->get_damp_factor();
     out->relPosDamp = spring->get_rel_pos_damp();
     out->onlyStretch = spring->get_only_stretch() ? 1 : 0;
-}
-
-// Lets the block's spring go, as its reset does, without touching a spring its body took with it.
-void ReleasePhysicsSpring(CKBehavior *beh)
-{
-    IVP_Actuator_Spring *spring = NULL;
-    beh->GetLocalParameterValue(0, &spring);
-    CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
-    PhysicsObject *po[2];
-    if (spring && man && man->GetEnvironment() && SpringBodies(beh, man, po))
-        delete spring;
-    spring = NULL;
-    beh->SetLocalParameterValue(0, &spring);
-}
-
-// Makes the spring of an image on the block's bodies (the block holds none). False when a body is missing.
-bool CreatePhysicsSpring(CKBehavior *beh, const PhysicsSpringState *in)
-{
-    ReleasePhysicsSpring(beh);
-    if (in->exists != 1)
-        return in->exists == 0;
-    CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
-    PhysicsObject *po[2];
-    if (!man || !man->GetEnvironment() || !SpringBodies(beh, man, po))
-        return false;
-    if (((CK3dEntity *)beh->GetTarget())->GetID() != in->body[0] ||
-        ((CK3dEntity *)beh->GetInputParameterObject(OBJECT2))->GetID() != in->body[1])
-        return false;
-    IVP_Template_Spring tmpl;
-    tmpl.spring_constant = in->constant;
-    tmpl.spring_values_are_relative = IVP_FALSE;
-    tmpl.spring_force_only_on_stretch = in->onlyStretch ? IVP_TRUE : IVP_FALSE;
-    tmpl.spring_damp = in->damp;
-    tmpl.spring_len = in->length;
-    tmpl.rel_pos_damp = in->relPosDamp;
-    IVP_Template_Anchor anchor[2];
-    for (int i = 0; i < 2; ++i)
-    {
-        IVP_U_Float_Point os(in->objectPos[i][0], in->objectPos[i][1], in->objectPos[i][2]);
-        anchor[i].set_anchor_position_os(po[i]->m_RealObject, &os);
-        tmpl.anchors[i] = &anchor[i];
-    }
-    IVP_Actuator_Spring *spring = man->CreateSpring(&tmpl);
-    if (!spring)
-        return false;
-    for (int i = 0; i < 2; ++i)
-    {
-        IVP_Anchor *a = spring->get_actuator_anchor(i);
-        for (int k = 0; k < 3; ++k)
-        {
-            a->object_pos.k[k] = in->objectPos[i][k];
-            a->core_pos.k[k] = in->corePos[i][k];
-        }
-    }
-    beh->SetLocalParameterValue(0, &spring);
-    return true;
 }

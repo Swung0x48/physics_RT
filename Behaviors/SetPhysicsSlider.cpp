@@ -142,6 +142,7 @@ public:
 
 int SetPhysicsSlider(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
@@ -189,6 +190,7 @@ int SetPhysicsSlider(const CKBehaviorContext &behcontext)
 
 CKERROR SetPhysicsSliderCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     if (behcontext.CallbackMessage == CKM_BEHAVIORRESET ||
         behcontext.CallbackMessage == CKM_BEHAVIORDELETE ||
         behcontext.CallbackMessage == CKM_BEHAVIORDETACH)

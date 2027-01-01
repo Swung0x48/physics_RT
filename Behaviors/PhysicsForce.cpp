@@ -215,6 +215,7 @@ public:
 
 int PhysicsForce(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
@@ -262,6 +263,7 @@ int PhysicsForce(const CKBehaviorContext &behcontext)
 
 CKERROR PhysicsForceCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     if (behcontext.CallbackMessage == CKM_BEHAVIORRESET ||
         behcontext.CallbackMessage == CKM_BEHAVIORDELETE ||
         behcontext.CallbackMessage == CKM_BEHAVIORDETACH)
@@ -350,15 +352,5 @@ bool PhysicsForceBody(CKIpionManager& manager, CKBehavior* b, CK_ID& id)
             return true;
         }
     return false;
-}
-
-bool PhysicsForceAttach(CKIpionManager& manager, CKBehavior* b, CK_ID id, const double* pos, const double* force)
-{
-    auto it = manager.m_PhysicsObjects.Find(id);
-    if (id && it == manager.m_PhysicsObjects.End()) return false;
-    IVP_U_Point p(pos[0], pos[1], pos[2]), v(force[0], force[1], force[2]);
-    auto* f = new PhysicsControllerForce(id ? (*it).m_RealObject : nullptr, p, v, b->GetID());
-    b->SetLocalParameterValue(0, &f);
-    return true;
 }
 #endif

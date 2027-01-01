@@ -221,6 +221,7 @@ public:
 
 int PhysicsBuoyancy(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
@@ -248,6 +249,7 @@ int PhysicsBuoyancy(const CKBehaviorContext &behcontext)
 
 CKERROR PhysicsBuoyancyCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
 
     if (behcontext.CallbackMessage == CKM_BEHAVIORRESET ||

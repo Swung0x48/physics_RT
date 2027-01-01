@@ -114,3 +114,36 @@ Unsupported objects such as phantoms fail closed.
 Preflight cannot guarantee a successful rebuild. After failure during apply,
 discard the damaged world or recover from a known good host checkpoint.
 A best-effort repair of the event queue and units cannot recover lost contacts.
+
+## Snapshots for the same world
+
+A save for rollback or search goes back into the world it came from. For that
+the record above is not needed. `CKIpionManager::m_Region` (`ivu_region.hxx` of
+IVP) holds the memory of one world: all solver objects, and of this module the
+callbacks, contact data, listeners, controllers, materials and the table of
+bodies. `PhysicsWorldState` (`Snapshot/World.cpp`), which reCK2's snapshot
+service calls, copies the region out and back to the same addresses, so nothing
+is taken down or rebuilt. The next frame has the same contacts, caches, time
+codes, queues and random state.
+
+| Outside the region | What a restore does |
+| --- | --- |
+| Heads of the manager's lists and of the table of bodies, smoothed delta, time factor, ball piece seed | copied with the region |
+| The local parameter of a block that points to its force, joint, spring, listener or contact data | set again where it differs, without running the block |
+| Named collision surfaces | never written. A surface that a snapshot knows lives until the environment ends, also after its name was removed. A restore gives the names back |
+| Scratch memory of a step, the list of environments, the default material, the surface shared by balls | nothing: empty between steps, or the same for the whole life of the environment |
+
+Bodies, controllers and contacts made after the save need no release before
+the copy. They own nothing outside the region and become free memory with it.
+The time codes go back too, since everything that holds one lies in the region.
+
+Such a snapshot is refused after the environment was replaced, and Save
+refuses phantoms (buoyancy), as the record does. To compare two
+of them that came about differently, `SameState` puts each in place, captures
+the record, and puts the present back.
+
+Code that calls IVP from outside this module's blocks and manager must say
+whose memory it takes: `PhysicsScope scope(manager)`, or
+`IVP_Region_Scope outside(NULL)` for memory of no world. Without either an
+allocation ends the program with a message. A class whose objects are made with
+`new` and belong to a world needs the line `IVP_POOLED`, unless a base has it.
