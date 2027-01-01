@@ -312,20 +312,26 @@ bool PhysicsWorldState::describe(std::vector<uint8_t>& out) const {
 }
 
 // Two runs of the same frames allocate in another order, so their bytes differ. Each is put into the region in turn and
-// described there, and then the present is put back.
+// described there, and then the present is put back, also if that runs out of memory on the way.
 CKBOOL PhysicsWorldState::SameState(CKSnapshotReader& a, CKSnapshotReader& b) {
     Record x, y, z;
     if (check(a, x) || check(b, y)) return FALSE;
     if (!x.environment) return TRUE;
     Kept now(a.GetBehaviorVersion());
     if (Save(now)) return FALSE;
-    std::vector<uint8_t> first, second;
-    put(a, x);
-    bool same = describe(first);
-    put(b, y);
-    same = describe(second) && same && first == second;
     Present back(now);
-    check(back, z);
+    if (check(back, z)) return FALSE;
+    std::vector<uint8_t> first, second;
+    bool same;
+    try {
+        put(a, x);
+        same = describe(first);
+        put(b, y);
+        same = describe(second) && same && first == second;
+    } catch (...) {
+        put(back, z);
+        throw;
+    }
     put(back, z);
     return same;
 }
