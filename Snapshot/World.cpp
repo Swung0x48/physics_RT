@@ -1,395 +1,332 @@
 #include "World.h"
 
 #if PHYSICS_WORLD_SNAPSHOTS
-#include "Internal.h"
-#include "ivp_surman_polygon.hxx"
+#include "BehaviorState.h"
+#include "Joint.h"
 #include "ivp_compact_surface.hxx"
 #include <algorithm>
 #include <cstring>
 
 namespace {
-using namespace physics_rt;
 
-const IVP_Compact_Surface* compact(CKIpionManager& m, IVP_SurfaceManager* surface) {
-    for (int i = 0; i < m.m_CollisionSurfaceOwners.len(); ++i) {
-        auto* item = m.m_CollisionSurfaceOwners.element_at(i);
-        if (item && item->m_SurfaceManager == surface) return item->m_CompactSurface;
-    }
-    return nullptr;
+// Which local parameter of a block holds its controller, listener or contact data, or -1.
+int handle_slot(CKBehavior* b) {
+    if (!b || !b->IsUsingFunction()) return -1;
+    const auto id = b->GetPrototypeGuid();
+    if (id == CKGUID(0x199e4cf1, 0x545a78fe)) return 1;    // PhysicsContinuousContact
+    if (id == CKGUID(0x2c015f2b, 0x5b147512)) return -1;   // PhysicsBuoyancy keeps none
+    return CKIpionManager::IsPhysicsHandleBehavior(id) ? 0 : -1;
 }
 
-bool matches(const Surface& stored, const IVP_Compact_Surface* shape) {
-    if (!shape) return stored.bytes.empty();
-    return stored.bytes.size() == size_t(shape->get_size()) &&
-           !std::memcmp(stored.bytes.data(), shape, stored.bytes.size());
+// What the manager keeps outside the region and changes while the environment lives. The lists and the table are heads
+// of memory in the region, so their bytes do.
+template<class F> void each_field(CKIpionManager& m, F f) {
+    f(m.m_MovableObjects), f(m.m_MaterialOwners), f(m.m_LiquidSurfaces), f(m.m_PrivateCollisionSurfaceOwners);
+    f(m.m_PhysicsObjects);
+    f(m.m_DeltaTime), f(m.m_PhysicsDeltaTime), f(m.m_PhysicsTimeFactor), f(m.m_BallPieceSeed);
 }
 
-struct Muted {
-    CKIpionManager& manager;
-    Muted(CKIpionManager& m, const std::vector<CK_ID>& handles) : manager(m) {
-        manager.m_RestoringSnapshot = true;
-        manager.m_HandleBehaviors = &handles;
-    }
-    ~Muted() {
-        manager.m_RestoringSnapshot = false;
-        manager.m_HandleBehaviors = nullptr;
-    }
-};
+template<class T> void write(CKSnapshotWriter& out, const std::vector<T>& list) {
+    const auto n = static_cast<uint32_t>(list.size());
+    out.Write(&n, sizeof(n));
+    out.Write(list.data(), static_cast<CKDWORD>(n * sizeof(T)));
+}
+template<class T> bool read(CKSnapshotReader& in, std::vector<T>& list) {
+    uint32_t n;
+    if (!in.Read(&n, sizeof(n)) || n > in.Remaining() / sizeof(T)) return false;
+    list.resize(n);
+    return in.Read(list.data(), static_cast<CKDWORD>(n * sizeof(T)));
+}
 
-class BytesReader final : public CKSnapshotReader {
-public:
-    explicit BytesReader(const std::vector<uint8_t>& bytes) : at_(bytes.data()), left_(bytes.size()) {}
-    CKDWORD Remaining() const override { return CKDWORD(left_); }
-    CKBOOL Read(void* data, CKDWORD n) override {
-        if (n > left_) return FALSE;
-        if (n) std::memcpy(data, at_, n);
-        at_ += n;
-        left_ -= n;
+// A section in memory.
+struct Kept final : CKSnapshotWriter {
+    explicit Kept(CKQWORD version) : version(version) {}
+    CKBOOL Write(const void* data, CKDWORD n) override {
+        auto* from = static_cast<const uint8_t*>(data);
+        bytes.insert(bytes.end(), from, from + n);
         return TRUE;
     }
-    const uint8_t* Skip(size_t n) {
-        const uint8_t* from = n <= left_ ? at_ : nullptr;
-        if (from) at_ += n, left_ -= n;
-        return from;
+    CKQWORD GetBehaviorVersion() const override { return version; }
+    std::vector<uint8_t> bytes;
+    CKQWORD version;
+};
+struct Present final : CKSnapshotReader {
+    explicit Present(const Kept& from) : from(from) {}
+    CKDWORD Remaining() const override { return static_cast<CKDWORD>(from.bytes.size() - at); }
+    CKBOOL Read(void* data, CKDWORD n) override {
+        if (n > Remaining()) return FALSE;
+        if (n) std::memcpy(data, from.bytes.data() + at, n);
+        at += n;
+        return TRUE;
     }
-
-private:
-    const uint8_t* at_;
-    size_t left_;
+    CKQWORD GetBehaviorVersion() const override { return from.version; }
+    const Kept& from;
+    size_t at = 0;
 };
 
 } // namespace
 
-// The bytes of a section and what they say, whatever the world is like.
-struct physics_rt::Section {
-    std::vector<uint8_t> bytes;
-    bool present = false;
-    const uint8_t* solver = nullptr;   // in `bytes`
-    uint32_t solver_bytes = 0;
-    uint64_t environment = 0, serial = 0;
-    double gravity[3] = {};
-    float factor = 0;
-    std::map<CK_ID, Recipe> bodies;
-    std::vector<std::string> names;    // of the bodies, in their order
-    std::vector<uint32_t> versions;
-    std::shared_ptr<const Controllers> controllers;
-    savestate::world_record world;     // the solver's bytes, from the first Load on
-    bool decoded = false, checked = false;
+// What a section says before the bytes of the region. Zeros follow up to a multiple of Align, so that the region stays
+// in its place in the section when a body comes or goes: the service shares equal pieces of two snapshots by place.
+struct PhysicsWorldState::Record {
+    static constexpr size_t Align = 4096;
+    uint64_t environment = 0;  // 0: there was none
+    std::vector<uint32_t> surfaces;
+    std::vector<CK_ID> blocks;
+    std::vector<void*> handles;
+    std::vector<CK_ID> bodies;
+    std::vector<uint32_t> parts;
+    CKDWORD padding = 0;
 };
-
-PhysicsWorldState::PhysicsWorldState(CKIpionManager& manager) : manager_(manager) {}
-PhysicsWorldState::~PhysicsWorldState() = default;
-
-bool physics_rt::Recipe::same_body(const Recipe& o) const {
-    return life == o.life && radius == o.radius && mass == o.mass && linear == o.linear && angular == o.angular &&
-           fixed == o.fixed && frozen == o.frozen && collision == o.collision && automatic == o.automatic &&
-           center == o.center && centers.size() == o.centers.size() && radii == o.radii && surface == o.surface &&
-           std::equal(centers.begin(), centers.end(), o.centers.begin());
-}
-
-bool physics_rt::Recipe::transfer(Stream stream) {
-    return stream.fields(life, matrix, radius, mass, linear, angular, friction, elasticity,
-                         fixed, frozen, collision, automatic, center) &&
-           stream.array(centers) && stream.array(radii) &&
-           stream.text(surface) && stream.text(group);
-}
 
 void PhysicsWorldState::Clear() {
     ++environment_;
-    generation_ = 0;
-    live_.clear();
-    surfaces_.clear();
-    pool_.clear();
-    compared_ = false;
-    section_.reset();
+    for (auto& s : surfaces_)
+        if (!s.live) {
+            delete s.manager;
+            if (s.shape) ivp_free_aligned(s.shape);
+        }
+    surfaces_.erase(std::remove_if(surfaces_.begin(), surfaces_.end(), [](auto& s) { return !s.live; }), surfaces_.end());
+    for (auto& s : surfaces_) s.known = false;
 }
 
-void PhysicsWorldState::Created(const CKIpionManager::PhysicsCreateParams& p) {
-    if (manager_.m_RestoringSnapshot) return;
-    auto& r = live_[p.target->GetID()];
-    r.life = ++generation_;
-    r.matrix = p.target->GetWorldMatrix();
-    r.radius = p.ballRadius;
-    r.mass = p.mass;
-    r.linear = p.linearSpeedDampening;
-    r.angular = p.rotSpeedDampening;
-    r.fixed = p.fixed;
-    r.frozen = p.startFrozen;
-    r.collision = p.enableCollision;
-    r.automatic = p.autoCalcMassCenter;
-    r.center = p.shiftMassCenter ? *p.shiftMassCenter : VxVector(0, 0, 0);
-    r.surface = p.collisionSurface ? p.collisionSurface : "";
-    // The creation arrays are borrowed. Multi-ball offsets and radii are
-    // lost after construction. Named polygon geometry is still available
-    // from the surface cache and is read only when taking a snapshot.
-    r.centers.resize(p.ballCount);
-    r.radii.resize(p.ballCount);
-    for (int i = 0; i < p.ballCount; ++i) {
-        r.centers[i] = p.ballPositions ? p.ballPositions[i] : VxVector(0, 0, 0);
-        r.radii[i] = p.ballRadii ? p.ballRadii[i] : p.ballRadius;
+void PhysicsWorldState::AddedSurface(const char* name, IVP_SurfaceManager*& manager, IVP_Compact_Surface*& shape) {
+    for (auto& s : surfaces_) {
+        if (s.live || s.name != name) continue;
+        if (s.manager != manager) {
+            if (!shape || !s.shape || shape->get_size() != s.shape->get_size() ||
+                std::memcmp(shape, s.shape, shape->get_size())) continue;
+            delete manager;
+            ivp_free_aligned(shape);
+            manager = s.manager;
+            shape = s.shape;
+        }
+        s.live = true;
+        return;
     }
+    surfaces_.push_back({++last_surface_, name, manager, shape, true, false});
 }
 
-bool PhysicsWorldState::create(CK_ID id, Recipe& r) {
-    auto& ck = *manager_.m_Context;
-    auto* entity = static_cast<CK3dEntity*>(ck.GetObject(id));
-    entity->SetWorldMatrix(r.matrix, TRUE);
-    if (r.centers.empty() && !r.surface.empty() && !manager_.GetCollisionSurface(r.surface.c_str()))
-        return false;
-    auto* material = new IVP_Material_Simple(r.friction, r.elasticity);
-    int rc = manager_.CreatePhysicsObjectOnParameters(
-        entity, 0, nullptr, int(r.centers.size()), r.centers.data(), r.radii.data(),
-        0, nullptr, r.radius, r.surface.data(), r.automatic ? nullptr : &r.center,
-        r.fixed, material, r.mass, r.group.empty() ? nullptr : r.group.data(), r.frozen, r.collision, r.automatic,
-        r.linear, r.angular);
-    if (rc != CK_OK) {
-        delete material;
+bool PhysicsWorldState::RemovedSurface(IVP_SurfaceManager* manager) {
+    auto s = std::find_if(surfaces_.begin(), surfaces_.end(), [&](auto& s) { return s.manager == manager; });
+    if (s == surfaces_.end()) return false;
+    if (!s->known) {
+        surfaces_.erase(s);
         return false;
     }
-    manager_.OwnMaterial(entity, material);
+    s->live = false;
     return true;
 }
 
-// A compact surface never changes once it has a name, so its bytes are compared
-// only after a surface was added or removed.
-void PhysicsWorldState::compare_surfaces() const {
-    if (compared_) return;
-    for (auto& [name, versions] : surfaces_) {
-        versions.live.reset();
-        auto* surface = manager_.GetCollisionSurface(name.c_str());
-        if (!surface) continue;
-        const auto* shape = compact(manager_, surface);
-        auto same = std::find_if(versions.all.begin(), versions.all.end(), [&](uint32_t i) { return matches(pool_[i], shape); });
-        if (same == versions.all.end()) {
-            const auto* data = reinterpret_cast<const uint8_t*>(shape);
-            Surface copy{name, {}};
-            if (data) copy.bytes.assign(data, data + shape->get_size());
-            same = versions.all.insert(same, uint32_t(pool_.size()));
-            pool_.push_back(std::move(copy));
-        }
-        versions.live = *same;
-    }
-    compared_ = true;
+CKBOOL PhysicsWorldState::Owns(CKParameter* p) const {
+    auto* b = CKBehavior::Cast(p->GetOwner());
+    const int slot = handle_slot(b);
+    return slot >= 0 && b->GetLocalParameter(slot) == p;
 }
 
-std::vector<uint32_t> PhysicsWorldState::live_surfaces() const {
-    compare_surfaces();
-    std::vector<uint32_t> list;
-    for (auto& [name, versions] : surfaces_)
-        if (versions.live) list.push_back(*versions.live);
-    return list;
+void PhysicsWorldState::find_handles(CKQWORD version) const {
+    if (version && handles_version_ == version) return;
+    handles_.clear();
+    auto& ck = *manager_.m_Context;
+    const int count = ck.GetObjectsCountByClassID(CKCID_BEHAVIOR);
+    const CK_ID* ids = ck.GetObjectsListByClassID(CKCID_BEHAVIOR);
+    for (int i = 0; i < count; ++i) {
+        auto* b = CKBehavior::Cast(ck.GetObject(ids[i]));
+        if (const int slot = handle_slot(b); slot >= 0) handles_.push_back({ids[i], b->GetLocalParameter(slot)});
+    }
+    handles_version_ = version;
+}
+
+// What the region does not have: work in flight, and what a host keeps beside it.
+CKSTRING PhysicsWorldState::busy() const {
+    auto& m = manager_;
+    if (m.m_CallbackProcessingDepth || m.m_ResetRequested) return "physics is busy";
+    if (m.m_PostSimulateCallbacks && m.m_PostSimulateCallbacks->m_HasCallbacks) return "post-simulation work is pending";
+    if (m.m_SnapshotGroups) return "the host keeps collision groups";
+    if (m.m_PreSimulateCallbacks && m.m_PreSimulateCallbacks->m_HasCallbacks)
+        for (auto& list : m.m_PreSimulateCallbacks->m_Callbacks)
+            for (int i = 0; i < list.len(); ++i)
+                if (auto* c = list.element_at(i); c->IsTransient() || !c->GetBehavior()) return "external PreSimulate callback";
+    return nullptr;
 }
 
 CKSTRING PhysicsWorldState::Save(CKSnapshotWriter& out) const {
     auto& m = manager_;
-    auto* env = m.GetEnvironment();
-    Stream io{&out, nullptr};
-    bool present = env != nullptr;
-    if (!io.field(present)) return "section limit";
-    if (!env) return nullptr;
-    if (m.m_CallbackProcessingDepth || m.m_ResetRequested) return "physics is busy";
-    if (m.m_PostSimulateCallbacks && m.m_PostSimulateCallbacks->m_HasCallbacks)
-        return "post-simulation work is pending";
-    std::vector<uint8_t> blob;
-    SnapshotReport report{};
-    if (!m.CaptureSnapshot(blob, error_, &report)) return error_.c_str();
-    // IVP owns the static body for anchors. Every other body needs a CK recipe.
-    if (!env->get_static_object() || report.objects != uint32_t(m.m_PhysicsObjects.Size()) + 1)
-        return "unowned solver body";
-    auto* gravity = env->get_gravity();
-    double g[3] = {double(gravity->k[0]), double(gravity->k[1]), double(gravity->k[2])};
-    auto serial = generation_, environment = environment_;
-    auto count = uint32_t(m.m_PhysicsObjects.Size());
-    if (!io.array(blob) || !io.fields(environment, g, m.m_PhysicsTimeFactor, serial, count)) return "section limit";
-    for (auto& [key, body] : live_) {
-        auto it = m.m_PhysicsObjects.Find(key);
-        if (it == m.m_PhysicsObjects.End()) continue;
-        auto* real = (*it).m_RealObject;
-        if (!real || !real->get_name()) return "missing solver body name";
-        std::string name = real->get_name();
-        auto* entity = m.m_Context->GetObject(key);
-        if (!entity || !entity->GetName() || name != entity->GetName()) return "physics entity renamed";
-        if (body.centers.empty() && !body.surface.empty() &&
-            m.GetCollisionSurface(body.surface.c_str()) != real->get_surface_manager())
-            return "missing or replaced collision surface";
-        auto record = body;
-        // These properties are still available on the live body.
-        record.group = real->nocoll_group_ident;
-        auto* material = real->l_default_material;
-        record.friction = material ? float(material->get_friction_factor()) : 0.0f;
-        record.elasticity = material ? float(material->get_elasticity()) : 0.0f;
-        auto id = key;
-        if (!io.field(id) || !io.text(name) || !record.transfer(io)) return "body record";
-        --count;
+    Record now;
+    if (m.GetEnvironment()) {
+        if (auto* why = busy()) return why;
+        now.environment = environment_;
     }
-    if (count) return "body without a creation record";
+    if (!now.environment) return out.Write(&now.environment, sizeof(now.environment)) ? nullptr : "section limit";
+    for (auto& s : surfaces_)
+        if (s.live) {
+            s.known = true;
+            now.surfaces.push_back(s.id);
+        }
+    find_handles(out.GetBehaviorVersion());
+    for (auto& handle : handles_) {
+        void* value = nullptr;
+        handle.slot->GetValue(&value);
+        now.blocks.push_back(handle.block);
+        now.handles.push_back(value);
+    }
+    for (auto it = m.m_PhysicsObjects.Begin(); it != m.m_PhysicsObjects.End(); ++it) {
+        if ((*it).m_RealObject->get_controller_phantom()) return "phantoms are not supported";
+        now.bodies.push_back(it.GetKey());
+    }
+    const IVP_Region& region = m.m_Region;
+    for (int i = 0; i < region.parts(); ++i) now.parts.push_back(static_cast<uint32_t>(region.part_size(i)));
+    Kept head(0);
+    head.Write(&now.environment, sizeof(now.environment));
+    write(head, now.surfaces), write(head, now.blocks), write(head, now.handles), write(head, now.bodies), write(head, now.parts);
+    each_field(m, [&](auto& field) { head.Write(&field, sizeof(field)); });
+    head.bytes.resize((head.bytes.size() + Record::Align - 1) / Record::Align * Record::Align);
+    bool ok = out.Write(head.bytes.data(), static_cast<CKDWORD>(head.bytes.size()));
+    for (int i = 0; i < region.parts(); ++i) ok = ok && out.Write(region.part(i), now.parts[i]);
+    return ok ? nullptr : "section limit";
+}
 
-    auto versions = live_surfaces();
-    if (!io.array(versions)) return "surface index";
-    return capture_controllers(m, io, blocks_, error_) ? nullptr : error_.c_str();
+// Everything that can be wrong is found here, before the first write.
+CKSTRING PhysicsWorldState::check(CKSnapshotReader& in, Record& record) const {
+    auto& m = manager_;
+    if (!in.Read(&record.environment, sizeof(record.environment))) return "short physics section";
+    if (record.environment != (m.GetEnvironment() ? environment_ : 0)) return "physics environment replaced";
+    if (!record.environment) return nullptr;
+    if (auto* why = busy()) return why;
+    if (!read(in, record.surfaces) || !read(in, record.blocks) || !read(in, record.handles) || !read(in, record.bodies) ||
+        !read(in, record.parts)) return "short physics section";
+    for (auto id : record.surfaces)
+        if (std::none_of(surfaces_.begin(), surfaces_.end(), [&](auto& s) { return s.id == id; }))
+            return "a collision surface is gone";
+    find_handles(in.GetBehaviorVersion());
+    if (!std::equal(handles_.begin(), handles_.end(), record.blocks.begin(), record.blocks.end(),
+                    [](auto& handle, CK_ID block) { return handle.block == block; })) return "the physics blocks changed";
+    for (CK_ID id : record.bodies)
+        if (!CKIsChildClassOf(m.m_Context->GetObject(id), CKCID_3DENTITY)) return "missing physics entity";
+    size_t fields = 0, memory = 0;
+    each_field(m, [&](auto& field) { fields += sizeof(field); });
+    for (auto size : record.parts) memory += size;
+    if (!m.m_Region.fits(record.parts.data(), static_cast<int>(record.parts.size())) || in.Remaining() < fields + memory)
+        return "physics section does not fit";
+    record.padding = static_cast<CKDWORD>(in.Remaining() - fields - memory);
+    return nullptr;
+}
+
+// Nothing of the present state is taken down first: what was made since only ends up as free memory.
+void PhysicsWorldState::put(CKSnapshotReader& in, const Record& record) {
+    auto& m = manager_;
+    each_field(m, [&](auto& field) { in.Read(static_cast<void*>(&field), sizeof(field)); });
+    in.Skip(record.padding);
+    for (size_t i = 0; i < record.parts.size(); ++i) in.Read(m.m_Region.part(static_cast<int>(i)), record.parts[i]);
+    for (size_t i = 0; i < handles_.size(); ++i) {
+        void* value = nullptr;
+        handles_[i].slot->GetValue(&value);
+        if (value != record.handles[i]) handles_[i].slot->SetValue(&record.handles[i]);
+    }
+    // An entity is not made again, but its address is CK's.
+    for (CK_ID id : record.bodies) {
+        auto* entity = m.m_Context->GetObject(id);
+        (*m.m_PhysicsObjects.Find(id)).m_RealObject->client_data = entity;
+    }
+    const auto wanted = [&](const Surface& s) {
+        return std::find(record.surfaces.begin(), record.surfaces.end(), s.id) != record.surfaces.end();
+    };
+    std::vector<std::string> gone;
+    for (auto& s : surfaces_)
+        if (s.live && !wanted(s)) gone.push_back(s.name);
+    for (auto& name : gone) m.RemoveCollisionSurface(name.c_str());
+    for (auto& s : surfaces_)
+        if (!s.live && wanted(s)) m.AddCollisionSurface(s.name.c_str(), s.manager, s.shape);
 }
 
 CKSTRING PhysicsWorldState::Check(CKSnapshotReader& in) const {
-    return const_cast<PhysicsWorldState*>(this)->read(in, false);
+    Record record;
+    if (auto* why = check(in, record)) return why;
+    in.Skip(in.Remaining());
+    return nullptr;
 }
 
 CKSTRING PhysicsWorldState::Load(CKSnapshotReader& in) {
-    return read(in, true);
-}
-
-// Null when section_ is what `in` holds.
-CKSTRING PhysicsWorldState::parse(CKSnapshotReader& in) {
-    incoming_.resize(in.Remaining());
-    if (!in.Read(incoming_.data(), CKDWORD(incoming_.size()))) return "short physics section";
-    if (section_ && section_->bytes == incoming_) return nullptr;
-    section_.reset();
-    auto now = std::make_unique<Section>();
-    auto& s = *now;
-    s.bytes.swap(incoming_);
-    BytesReader bytes(s.bytes);
-    Stream io{nullptr, &bytes};
-    if (!io.field(s.present)) return "short physics section";
-    if (s.present) {
-        uint32_t count;
-        if (!io.field(s.solver_bytes) || !(s.solver = bytes.Skip(s.solver_bytes)) ||
-            !io.fields(s.environment, s.gravity, s.factor, s.serial, count)) return "short physics section";
-        for (uint32_t i = 0; i < count; ++i) {
-            CK_ID id;
-            std::string name;
-            if (!io.field(id) || !io.text(name)) return "invalid body recipe";
-            auto& body = s.bodies[id];
-            if (!body.transfer(io) || body.centers.size() != body.radii.size()) return "invalid body recipe";
-            s.names.push_back(std::move(name));
-        }
-        if (s.names.size() != s.bodies.size()) return "invalid body recipe";
-        if (!io.array(s.versions)) return "surface index";
-        if (!(s.controllers = read_controllers(io, error_))) return error_.c_str();
-    }
-    if (bytes.Remaining()) return "physics section is too long";
-    section_ = std::move(now);
+    Record record;
+    if (auto* why = check(in, record)) return why;
+    if (record.environment) put(in, record);
+    in.OwnStateOnly();
     return nullptr;
 }
 
-CKSTRING PhysicsWorldState::read(CKSnapshotReader& in, bool apply) {
-    if (auto* why = parse(in)) return why;
-    auto& s = *section_;
+// The present state without an address in it: the solver's portable record and what the blocks hold.
+bool PhysicsWorldState::describe(std::vector<uint8_t>& out) const {
     auto& m = manager_;
-    auto* env = m.GetEnvironment();
-    auto& ck = *m.m_Context;
-    if (s.present != (env != nullptr)) return "physics environment changed";
-    if (!env) return nullptr;
-    if (m.m_CallbackProcessingDepth || m.m_ResetRequested) return "physics is busy";
-    if (m.m_PostSimulateCallbacks && m.m_PostSimulateCallbacks->m_HasCallbacks)
-        return "post-simulation work is pending";
-    if (s.environment != environment_) return "physics environment replaced";
-    auto& target = s.bodies;
-    const auto kept = [&](CK_ID id, const Recipe& saved) {
-        auto now = live_.find(id);
-        return now != live_.end() && now->second.same_body(saved);
+    std::string error;
+    if (!m.CaptureSnapshot(out, error)) return false;
+    const auto add = [&](const auto& value) {
+        auto* bytes = reinterpret_cast<const uint8_t*>(&value);
+        out.insert(out.end(), bytes, bytes + sizeof(value));
     };
-    std::set<CK_ID> remove;
-    std::vector<CK_ID> create_ids;
-    auto name = s.names.begin();
-    for (auto& [id, recipe] : target) {
-        auto* entity = ck.GetObject(id);
-        if (!CKIsChildClassOf(entity, CKCID_3DENTITY)) return "missing physics entity";
-        auto* current = entity->GetName();
-        if (!current || *name++ != current) return "physics entity renamed";
-        if (m.m_PhysicsObjects.Find(id) == m.m_PhysicsObjects.End() || !kept(id, recipe)) create_ids.push_back(id);
-    }
-    for (auto i = m.m_PhysicsObjects.Begin(); i != m.m_PhysicsObjects.End(); ++i) {
-        auto saved = target.find(i.GetKey());
-        if (saved == target.end() || (!create_ids.empty() && !kept(i.GetKey(), saved->second))) remove.insert(i.GetKey());
-    }
-
-    const auto& versions = s.versions;
-    std::map<std::string, const Surface*> required;
-    std::vector<std::string> drop;
-    const bool same = versions == live_surfaces();  // by name, one number per version
-    if (!same) for (auto index : versions) {
-        if (index >= pool_.size()) return "surface history expired";
-        required.emplace(pool_[index].name, &pool_[index]);
-    }
-    if (!same) for (auto& [name, history] : surfaces_) {
-        if (!history.live) continue;
-        auto* live = m.GetCollisionSurface(name.c_str());
-        auto saved = required.find(name);
-        if (saved != required.end() && saved->second == &pool_[*history.live]) {
-            required.erase(saved);
-            continue;
+    for (auto& handle : handles_) {
+        auto* b = CKBehavior::Cast(m.m_Context->GetObject(handle.block));
+        switch (b->GetPrototypeGuid().d1) {
+        case 0x7435488d: {
+            PhysicsCollisionListenerState state;
+            GetPhysicsCollisionListener(b, &state);
+            add(state);
+            break;
         }
-        for (auto it = m.m_PhysicsObjects.Begin(); it != m.m_PhysicsObjects.End(); ++it)
-            if (!remove.count(it.GetKey()) && (*it).m_RealObject->get_surface_manager() == live)
-                return "changed surface still in use";
-        drop.push_back(name);
-    }
-    for (auto& [name, surface] : required)
-        if (surface->bytes.empty()) return "external surface cannot be recreated";
-
-    // The private solver bytes came from CaptureSnapshot. Check the proposed
-    // body directory above, then let RestoreSnapshot decode the solver once
-    // after rebuilding the bodies, controllers and gravity it expects.
-    if (!apply) return check_controllers(m, *s.controllers, target, error_) ? nullptr : error_.c_str();
-    if (!s.decoded) {
-        savestate::reader solver(s.solver, s.solver_bytes);
-        if (!savestate::read_world(solver, s.world, error_)) return error_.c_str();
-        s.decoded = true;
-    }
-
-    if (const auto version = in.GetBehaviorVersion(); !version || handles_version_ != version) {
-        handles_.clear();
-        const int count = ck.GetObjectsCountByClassID(CKCID_BEHAVIOR);
-        const CK_ID* ids = ck.GetObjectsListByClassID(CKCID_BEHAVIOR);
-        for (int i = 0; i < count; ++i)
-            if (auto* b = static_cast<CKBehavior*>(ck.GetObject(ids[i]));
-                b && CKIpionManager::IsPhysicsHandleBehavior(b->GetPrototypeGuid())) handles_.push_back(ids[i]);
-        handles_version_ = version;
-    }
-    Muted mute(m, handles_);
-    auto rebuild = [&] {
-        for (CK_ID key : remove) {
-            auto it = m.m_PhysicsObjects.Find(key);
-            if (it != m.m_PhysicsObjects.End()) (*it).m_RealObject->delete_silently();
+        case 0x199e4cf1: {
+            PhysicsContactState state;
+            GetPhysicsContact(b, &state);
+            add(state);
+            break;
         }
-        for (const auto& name : drop)
-            if (!m.RemoveCollisionSurface(name.c_str())) return false;
-        for (auto& [name, surface] : required) {
-            auto* data = static_cast<IVP_Compact_Surface*>(ivp_malloc_aligned(surface->bytes.size(), 16));
-            if (!data) return false;
-            std::memcpy(data, surface->bytes.data(), surface->bytes.size());
-            m.AddCollisionSurface(name.c_str(), new IVP_SurfaceManager_Polygon(data), data);
+        case 0x24a06a3a: {
+            PhysicsSpringState state;
+            GetPhysicsSpring(b, &state);
+            add(state);
+            break;
         }
-        std::sort(create_ids.begin(), create_ids.end(), [&](CK_ID a, CK_ID b) {
-            const int order = std::strcmp(ck.GetObject(a)->GetName(), ck.GetObject(b)->GetName());
-            return order ? order < 0 : a < b;
-        });
-        for (CK_ID key : create_ids)
-            if (auto recipe = target.at(key); !create(key, recipe)) return false;
-        return true;
-    };
-    if (!load_controllers(m, *s.controllers, remove, rebuild, error_)) return error_.c_str();
-    m.m_PhysicsTimeFactor = s.factor;
-    m.m_PhysicsDeltaTime = m.m_DeltaTime * s.factor;
-    auto* gravity = env->get_gravity();
-    const auto& g = s.gravity;
-    if (g[0] != gravity->k[0] || g[1] != gravity->k[1] || g[2] != gravity->k[2]) {
-        IVP_U_Point point(g[0], g[1], g[2]);
-        env->set_gravity(&point);
+        case 0x56e20c57: {
+            CK_ID body = 0;
+            int exists = 0;
+            double position[3], force[3];
+            if (!PhysicsForceBody(m, b, body) || !GetPhysicsForce(b, &exists, position, force)) return false;
+            add(body), add(exists), add(position), add(force);
+            break;
+        }
+        default: {
+            physics_rt::JointImage joint{};
+            if (!physics_rt::joint_block_get(&m, handle.block, joint, error)) return false;
+            add(joint);
+        }
+        }
     }
-    if (!savestate::restore_world(&m, s.world, SnapshotStrict, error_, nullptr, nullptr, s.checked))
-        return error_.c_str();
-    s.checked = true;
-    // Only making a body or taking one away runs code that asks or moves its entity. Forces, springs, joints,
-    // listeners and contacts write the parameter that holds them, and no output.
-    if (remove.empty() && create_ids.empty()) in.OwnStateOnly();
-    if (live_.size() != target.size() || !remove.empty() || !create_ids.empty()) {
-        live_ = target;
-    } else {
-        // The same bodies: only the places they were made at can differ, and what Save asks the body for.
-        auto saved = target.begin();
-        for (auto& [id, body] : live_) body.matrix = (saved++)->second.matrix;
+    std::vector<PhysicsContactRecordState> records(m.m_ContactManager->GetRecordCount());
+    GetPhysicsContactRecords(m.m_Context, records.data(), static_cast<int>(records.size()));
+    for (auto& record : records) add(record);
+    for (auto& list : m.m_PreSimulateCallbacks->m_Callbacks) {
+        add(list.len());
+        for (int i = 0; i < list.len(); ++i) add(list.element_at(i)->m_BehaviorID);
     }
-    generation_ = s.serial;
-    return nullptr;
+    for (auto& s : surfaces_)
+        if (s.live) add(s.id);
+    return true;
+}
+
+// Two runs of the same frames allocate in another order, so their bytes differ. Each is put into the region in turn and
+// described there, and then the present is put back.
+CKBOOL PhysicsWorldState::SameState(CKSnapshotReader& a, CKSnapshotReader& b) {
+    Record x, y, z;
+    if (check(a, x) || check(b, y)) return FALSE;
+    if (!x.environment) return TRUE;
+    Kept now(a.GetBehaviorVersion());
+    if (Save(now)) return FALSE;
+    std::vector<uint8_t> first, second;
+    put(a, x);
+    bool same = describe(first);
+    put(b, y);
+    same = describe(second) && same && first == second;
+    Present back(now);
+    check(back, z);
+    put(back, z);
+    return same;
 }
 #endif

@@ -1,4 +1,5 @@
 #include "RetailTestSupport.h"
+#include "ivu_region.hxx"
 #include <wincrypt.h>
 
 unsigned char *retail;
@@ -64,6 +65,8 @@ static const RetailScenario retail_scenarios[] = {
 
 int main(int argc, char **argv)
 {
+    IVP_Region region;
+    IVP_Region_Scope scope(&region);
     const bool captured = argc == 5 && std::strcmp(argv[3], "capture-continuous") == 0;
     if (argc != 4 && !captured)
     {

@@ -260,6 +260,7 @@ PhysicsCallback *MakeCollisionDetectionCallback(CKIpionManager *man, CKBehavior 
 
 int PhysicsCollDetection(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
     CKIpionManager *manager = CKIpionManager::GetManager(context);
@@ -306,6 +307,7 @@ int PhysicsCollDetection(const CKBehaviorContext &behcontext)
 
 CKERROR PhysicsCollDetectionCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     if (behcontext.CallbackMessage == CKM_BEHAVIORRESET ||
         behcontext.CallbackMessage == CKM_BEHAVIORDELETE ||
         behcontext.CallbackMessage == CKM_BEHAVIORDETACH)
@@ -344,37 +346,4 @@ void GetPhysicsCollisionListener(CKBehavior *beh, PhysicsCollisionListenerState 
     out->minSpeed = listener->m_MinSpeed;
     out->maxSpeed = listener->m_MaxSpeed;
     out->collisionID = listener->m_CollisionID;
-}
-
-// The live listener deleted and the image's made on its body (false when the body has no physics object; the block
-// then holds none). An unchanged listener on the same body only gets its time back.
-bool SetPhysicsCollisionListener(CKBehavior *beh, const PhysicsCollisionListenerState *in)
-{
-    PhysicsCollDetectionListener *listener = NULL;
-    beh->GetLocalParameterValue(0, &listener);
-    CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
-    if (listener && in->exists && listener->m_RealObject && listener->m_RealObject->client_data &&
-        ((CK3dEntity *)listener->m_RealObject->client_data)->GetID() == in->body &&
-        listener->m_SleepAfterwards == in->sleepAfterwards && listener->m_MinSpeed == in->minSpeed &&
-        listener->m_MaxSpeed == in->maxSpeed && listener->m_CollisionID == in->collisionID)
-    {
-        memcpy(&listener->m_Time, in->time, sizeof(listener->m_Time));
-        return true;
-    }
-    if (listener)
-        delete listener;   // its destructor takes it off its body and clears local 0
-    listener = NULL;
-    beh->SetLocalParameterValue(0, &listener);
-    if (!in->exists)
-        return true;
-    if (!man || !in->body)
-        return false;
-    PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Find(in->body);
-    if (it == man->m_PhysicsObjects.End() || !(*it).m_RealObject)
-        return false;
-    listener = new PhysicsCollDetectionListener(in->sleepAfterwards, in->minSpeed, in->maxSpeed, (*it).m_RealObject, man,
-                                                beh, in->collisionID);
-    memcpy(&listener->m_Time, in->time, sizeof(listener->m_Time));
-    beh->SetLocalParameterValue(0, &listener);
-    return true;
 }

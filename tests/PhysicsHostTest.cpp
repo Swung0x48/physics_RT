@@ -16,6 +16,7 @@
 #include "ivp_surman_polygon.hxx"
 #include <cstdio>
 #include <cstring>
+#include <optional>
 
 extern void SetProcessorSpecific_FunctionsPtr();
 CKObjectDeclaration *FillBehaviorDeleteCollisionSurfacesDecl();
@@ -78,6 +79,7 @@ struct HostFixture
 {
     CKContext *context = NULL;
     CKIpionManager *manager = NULL;
+    std::optional<PhysicsScope> scope; // the tests call the solver themselves
     XArray<CKBehaviorPrototype *> prototypes;
     HostFixture()
     {
@@ -85,9 +87,11 @@ struct HostFixture
         manager = new CKIpionManager(context);
         Check(manager->m_CollisionSurfaces != NULL, "initialize registered manager cache");
         manager->CreateEnvironment();
+        scope.emplace(manager);
     }
     ~HostFixture()
     {
+        scope.reset();
         CKCloseContext(context);
         for (CKBehaviorPrototype *prototype : prototypes)
             delete prototype;
@@ -100,6 +104,7 @@ struct HostFixture
     }
     void Ball(CK3dEntity *entity)
     {
+        PhysicsScope own(manager);
         IVP_Material *material = new IVP_Material_Simple(0.4f, 0.5f);
         const int result = manager->CreatePhysicsObjectOnParameters(
             entity, 0, NULL, 0, NULL, NULL, 0, NULL, 1.0f, NULL, NULL, FALSE, material, 1.0f,

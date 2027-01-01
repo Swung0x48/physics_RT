@@ -10,6 +10,7 @@ class CKIpionManager;
 
 class PhysicsCallback
 {
+    IVP_POOLED
 public:
     PhysicsCallback() : m_IpionManager(NULL), m_Type(0), m_BehaviorID(0) {}
     PhysicsCallback(CKIpionManager *pm, CKBehavior *beh, int type)
@@ -28,6 +29,7 @@ public:
 
 class PhysicsCallbackContainer
 {
+    IVP_POOLED
 public:
     explicit PhysicsCallbackContainer(CKIpionManager *manager)
         : m_IpionManager(manager), m_HasCallbacks(FALSE), m_Active(NULL), m_Batches(NULL) {}

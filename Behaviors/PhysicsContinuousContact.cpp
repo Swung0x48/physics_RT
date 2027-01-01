@@ -292,6 +292,7 @@ PhysicsCallback *MakeContinuousContactCallback(CKIpionManager *man, CKBehavior *
 
 int PhysicsContinuousContact(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
@@ -339,6 +340,7 @@ int PhysicsContinuousContact(const CKBehaviorContext &behcontext)
 
 CKERROR PhysicsContinuousContactCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
 
 
@@ -406,55 +408,6 @@ void GetPhysicsContact(CKBehavior *beh, PhysicsContactState *out)
     }
 }
 
-// Data still attached to the target's live body keeps its listener and gets the values; otherwise the live data is
-// cleared and made again as the block's callback makes it. False when the target has no body or too many groups.
-bool SetPhysicsContact(CKBehavior *beh, const PhysicsContactState *in)
-{
-    CKIpionManager *man = CKIpionManager::GetManager(beh->GetCKContext());
-    if (!man || in->groupOutputCount > PHYSICS_CONTACT_GROUPS)
-        return false;
-    PhysicsContactData *data = NULL;
-    beh->GetLocalParameterValue(1, &data);
-    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
-    PhysicsObject *po = NULL;
-    if (ent)
-    {
-        PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Find(ent->GetID());
-        if (it != man->m_PhysicsObjects.End())
-            po = &*it;
-    }
-    if (data && (!in->exists || !po || po->m_ContactData != data || data->m_GroupOutputCount != in->groupOutputCount))
-    {
-        // Data that goes activates "contact off" of its active groups. Here the outputs are the snapshot's already.
-        for (int i = 0; i < data->m_GroupOutputCount; ++i)
-            data->m_GroupOutputs[i].active = FALSE;
-        ClearPhysicsContactData(beh, man, data);
-        data = NULL;
-    }
-    if (!in->exists)
-        return true;
-    if (!po || !po->m_RealObject || (ent ? ent->GetID() : 0) != in->target)
-        return false;
-    if (!data)
-    {
-        if (po->m_ContactData)
-            return false;   // another block's data on this body
-        data = new PhysicsContactData(in->timeDelayStart, in->timeDelayEnd, in->groupOutputCount,
-                                      man->GetContactManager(), beh, po);
-        po->m_ContactData = data;
-        data->m_Listener = new PhysicsContactListener(po->m_RealObject, man);
-        beh->SetLocalParameterValue(1, &data);
-    }
-    data->m_TimeDelayStart = in->timeDelayStart;
-    data->m_TimeDelayEnd = in->timeDelayEnd;
-    for (int i = 0; i < in->groupOutputCount; ++i)
-    {
-        data->m_GroupOutputs[i].active = in->active[i];
-        data->m_GroupOutputs[i].number = in->number[i];
-    }
-    return true;
-}
-
 static CK_ID ContactBodyID(CKIpionManager *man, PhysicsObject *po)
 {
     for (PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Begin(); it != man->m_PhysicsObjects.End(); ++it)
@@ -480,25 +433,4 @@ int GetPhysicsContactRecords(CKContext *context, PhysicsContactRecordState *out,
         out[i].body = ContactBodyID(man, r->m_PhysicsObject);
     }
     return n;
-}
-
-// Every record removed and the given ones added in order (false when a record's body has no physics object).
-bool SetPhysicsContactRecords(CKContext *context, const PhysicsContactRecordState *in, int count)
-{
-    CKIpionManager *man = CKIpionManager::GetManager(context);
-    PhysicsContactManager *cm = man ? man->GetContactManager() : NULL;
-    if (!cm)
-        return count == 0;
-    while (cm->GetRecordCount() > 0)
-        cm->RemoveRecord(cm->GetRecordCount() - 1);
-    for (int i = 0; i < count; ++i)
-    {
-        PhysicsObjectTable::Iterator it = man->m_PhysicsObjects.Find(in[i].body);
-        if (it == man->m_PhysicsObjects.End())
-            return false;
-        IVP_Time time;
-        memcpy(&time, in[i].time, sizeof(time));
-        cm->m_Records.add(new PhysicsContactRecord(time, in[i].index, &*it));
-    }
-    return true;
 }

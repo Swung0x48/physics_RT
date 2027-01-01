@@ -158,6 +158,7 @@ public:
 
 int PhysicsBallJoint(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
@@ -205,6 +206,7 @@ int PhysicsBallJoint(const CKBehaviorContext &behcontext)
 
 CKERROR PhysicsBallJointCallBack(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
 
     switch (behcontext.CallbackMessage)

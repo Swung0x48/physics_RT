@@ -14,9 +14,12 @@ class PhysicsContactManager;
 
 class PhysicsContactData
 {
+    IVP_POOLED
 public:
     struct GroupOutput
     {
+        IVP_POOLED
+    public:
         CKBOOL active = FALSE;
         int number = 0;
     };
@@ -39,6 +42,8 @@ public:
 
 struct PhysicsContactRecord
 {
+    IVP_POOLED
+public:
     IVP_Time m_Time;
     int m_Index;
     PhysicsObject *m_PhysicsObject;
@@ -49,6 +54,7 @@ struct PhysicsContactRecord
 
 class PhysicsContactManager
 {
+    IVP_POOLED
 public:
     explicit PhysicsContactManager(CKIpionManager *man)
         : m_IpionManager(man), m_NumberGroupOutput(50), m_ContactIDAttribType(-1) {}

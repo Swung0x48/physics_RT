@@ -90,6 +90,7 @@ static PhysicsFixture &GetPhysicsFixture()
 
 static void DeletePhysicsObject(CKIpionManager &manager, CK3dEntity &entity)
 {
+    PhysicsScope scope(&manager);
     PhysicsObject *object = manager.GetPhysicsObject(&entity);
     if (object && object->m_RealObject)
         object->m_RealObject->delete_silently();

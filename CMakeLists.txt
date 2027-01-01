@@ -30,6 +30,8 @@ set(PHYSICS_RT_SOURCES
         PhysicsCallback.h
         PhysicsContact.cpp
         PhysicsContact.h
+        PhysicsObjectTable.cpp
+        PhysicsObjectTable.h
         PhysicsState.cpp
         PhysicsState.h
         PhysicsStateClock.h
@@ -41,7 +43,6 @@ set(PHYSICS_RT_SOURCES
         Snapshot/Joint.h
         Snapshot/Joint.cpp
         Snapshot/World.cpp
-        Snapshot/Controllers.cpp
         Snapshot/Internal.h
         Snapshot/Common.cpp
         Snapshot/Capture.cpp

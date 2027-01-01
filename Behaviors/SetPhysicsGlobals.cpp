@@ -54,6 +54,7 @@ CKERROR CreateSetPhysicsGlobalsProto(CKBehaviorPrototype **pproto)
 
 int SetPhysicsGlobals(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 

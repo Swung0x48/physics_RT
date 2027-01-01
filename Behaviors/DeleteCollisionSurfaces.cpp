@@ -67,6 +67,7 @@ public:
 
 int DeleteCollisionSurfaces(const CKBehaviorContext &behcontext)
 {
+    PhysicsScope scope(behcontext.Context);
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
