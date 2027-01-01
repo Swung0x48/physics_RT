@@ -1,7 +1,7 @@
 #ifndef PHYSICS_RT_IPIONMANAGER_H
 #define PHYSICS_RT_IPIONMANAGER_H
 
-#include "CKAll.h"
+#include "PhysicsSDK.h"
 #include "CKAttributeManager.h"
 #include "CKContext.h"
 #include "XNHashTable.h"
