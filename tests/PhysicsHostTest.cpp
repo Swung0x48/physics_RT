@@ -1013,6 +1013,33 @@ static void SnapshotWithSharedName()
     Check(std::memcmp(actual, expected, sizeof(actual)) == 0, "both bodies repeat their poses");
 }
 
+static void SnapshotWithGoneNamesake()
+{
+    for (int gone = 0; gone < 2; ++gone)
+    {
+        HostFixture f;
+        CK3dEntity *twins[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            twins[i] = f.Entity("Twin");
+            VxVector position(4.0f * i, 0, 0);
+            twins[i]->SetPosition(&position);
+            f.Ball(twins[i]);
+        }
+        f.manager->Simulate(16);
+        std::vector<uint8_t> blob, before, after;
+        std::string error;
+        Check(f.manager->CaptureSnapshot(blob, error), "capture bodies that share a name");
+        f.manager->GetPhysicsObject(twins[gone])->m_RealObject->delete_silently();
+        f.manager->Simulate(16);
+        Check(f.manager->CaptureSnapshot(before, error), "capture the body that is left");
+        Check(!f.manager->RestoreSnapshot(blob.data(), blob.size(), physics_rt::SnapshotStrict, error),
+              "refuse a snapshot with a body that is gone");
+        Check(f.manager->CaptureSnapshot(after, error) && before == after, "the refusal leaves the world alone");
+        Check(f.manager->RestoreSnapshot(blob.data(), blob.size(), 0, error), "restore the body that is left");
+    }
+}
+
 #ifdef CK2_ENABLE_RUNTIME_SNAPSHOT
 #include "PhysicsSnapshot.h"
 #include "CKRuntimeSnapshot.h"
@@ -1124,6 +1151,7 @@ int RunPhysicsHostTests(int &total)
                           {"Physics snapshot round trip", PhysicsSnapshotRoundTrip},
 #endif
                           {"Snapshot of bodies that share a name", SnapshotWithSharedName},
+                          {"Snapshot with a namesake that is gone", SnapshotWithGoneNamesake},
                           {"Movement check seeds", MovementCheckSeeds},
                           {"Optional lookup timing", LookupTiming},
                           {"Velocity and profiler isolation", VelocityAndProfiler},

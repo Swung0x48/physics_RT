@@ -211,7 +211,7 @@ namespace physics_rt::savestate {
         std::vector<int32_t> movable_objects;      // CKIpionManager::m_MovableObjects as objects[], in order (duplicates kept)
         std::vector<callback_record> callbacks;    // the PreSimulate queue, slot by slot in vector order
         // tables
-        std::vector<object_record> objects;        // sorted by name
+        std::vector<object_record> objects;        // sorted by name, then by entity id
         std::vector<collision_record> collisions;  // roots in object order then fvector order, children after their parent
         std::vector<int32_t> exact_list;           // IVP_Mindist_Manager::exact_mindists, in list order
         std::vector<int32_t> invalid_list;         // IVP_Mindist_Manager::invalid_mindists
@@ -396,10 +396,11 @@ namespace physics_rt::savestate {
                 if (occurrence == 0) return it->second;
             return -1;
         }
-        int32_t find_by_name(const std::string& name, uint32_t entity_id) const {
+        // `shared`: the record has the name more than once. Then one body left of that name may be another's.
+        int32_t find_by_name(const std::string& name, uint32_t entity_id, bool shared) const {
             auto range = by_name.equal_range(name);
             if (range.first == range.second) return -1;
-            if (std::next(range.first) == range.second) return range.first->second;
+            if (!shared && std::next(range.first) == range.second) return range.first->second;
             for (auto it = range.first; it != range.second; ++it)
                 if (objects[static_cast<size_t>(it->second)].entity_id == entity_id) return it->second;
             return -1;

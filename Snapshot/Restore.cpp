@@ -16,6 +16,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -304,7 +305,8 @@ namespace physics_rt::savestate {
             for (size_t i = 0; i < n_obj; ++i) {
                 const object_record& o = world_.objects[i];
                 const std::string who = "object '" + o.name + "'";
-                if (i > 0 && o.name < world_.objects[i - 1].name) return bad("objects not sorted by name at " + who);
+                if (i > 0 && std::tie(o.name, o.entity_id) <= std::tie(world_.objects[i - 1].name, world_.objects[i - 1].entity_id))
+                    return bad("objects not sorted by name and entity id at " + who);
                 if (o.core.unit != -1 && !in(o.core.unit, n_units)) return bad(who + " names unit " + std::to_string(o.core.unit));
                 if (!controllers_ok(o.core.controllers)) return bad(who + " has a bad controller descriptor");
                 for (const hull_entry& h : o.hull) {
@@ -524,7 +526,9 @@ namespace physics_rt::savestate {
                         continue;
                     }
                 } else {
-                    li = live_.find_by_name(o.name, o.entity_id);
+                    const bool shared = (i > 0 && world_.objects[i - 1].name == o.name)
+                        || (i + 1 < world_.objects.size() && world_.objects[i + 1].name == o.name);
+                    li = live_.find_by_name(o.name, o.entity_id, shared);
                 }
                 if (li < 0) {
                     if (!problem("object '" + o.name + "' is in the savestate but not in the world")) return false;
